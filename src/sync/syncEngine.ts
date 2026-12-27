@@ -1,5 +1,5 @@
 import { db, DEFAULT_SETTINGS } from '../db/database';
-import { updateSyncConfig } from '../db/operations';
+import { recalculateVehicleOdometer, updateSyncConfig } from '../db/operations';
 import type { SyncConfig, SyncTable } from '../types/models';
 import type { SyncAdapter } from './adapter';
 import { GoogleSheetsAdapter } from './googleSheetsAdapter';
@@ -20,6 +20,8 @@ export interface SyncRunSummary {
   pulled: number;
   error?: string;
 }
+
+const PUSH_CHUNK_SIZE = 200;
 
 let inFlight: Promise<SyncRunSummary> | null = null;
 
@@ -48,8 +50,8 @@ async function mergeRemoteTable(
 }
 
 /**
- * Drains the local outbox queue to the configured cloud adapter and pulls newer
- * remote records using last-write-wins timestamp comparison.
+ * Drains the local outbox queue (in chunks for large imports) to the configured
+ * cloud adapter and pulls newer remote records using last-write-wins comparison.
  */
 export function runSyncNow(): Promise<SyncRunSummary> {
   if (inFlight) return inFlight;
@@ -75,17 +77,19 @@ export function runSyncNow(): Promise<SyncRunSummary> {
         };
       }
 
-      // 1. Push pending local changes
+      // 1. Push pending local changes in safe chunks
       const pending = await db.syncQueue.orderBy('createdAt').toArray();
       let pushed = 0;
-      if (pending.length > 0) {
-        const pushRes = await adapter.push(pending);
-        pushed = pushRes.applied;
-        const ids = pending.map((p) => p.id);
+
+      for (let i = 0; i < pending.length; i += PUSH_CHUNK_SIZE) {
+        const chunk = pending.slice(i, i + PUSH_CHUNK_SIZE);
+        const pushRes = await adapter.push(chunk);
+        pushed += pushRes.applied;
+        const ids = chunk.map((p) => p.id);
         await db.syncQueue.bulkDelete(ids);
 
         // Mark local records as synced
-        for (const item of pending) {
+        for (const item of chunk) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const tbl = db[item.table] as any;
           const rec = await tbl.get(item.recordId);
@@ -103,6 +107,13 @@ export function runSyncNow(): Promise<SyncRunSummary> {
         const rows = pullRes.data[tbl];
         if (rows) {
           pulled += await mergeRemoteTable(tbl, rows);
+        }
+      }
+
+      if (pulled > 0) {
+        const activeVehicles = await db.vehicles.filter((v) => !v.deletedAt).toArray();
+        for (const v of activeVehicles) {
+          await recalculateVehicleOdometer(v.id);
         }
       }
 

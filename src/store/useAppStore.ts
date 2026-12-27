@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { FuelLog, ThemeMode } from '../types/models';
+import type { FuelLog, GenericEntry, ThemeMode } from '../types/models';
+import type { ActiveEntryFormType } from '../lib/entryMeta';
 
 export interface ToastMessage {
   id: number;
@@ -16,9 +17,13 @@ interface AppUIState {
   quickAddOpen: boolean;
   vehiclePickerOpen: boolean;
   exportSheetOpen: boolean;
+  importSheetOpen: boolean;
+  demoCleanupOpen: boolean;
   syncSheetOpen: boolean;
   refuelSheetOpen: boolean;
   editingFuelLog: FuelLog | null;
+  entrySheetType: ActiveEntryFormType | null;
+  editingEntry: GenericEntry | null;
   isSyncing: boolean;
   isOnline: boolean;
   toast: ToastMessage | null;
@@ -30,10 +35,15 @@ interface AppUIState {
   setQuickAddOpen: (open: boolean) => void;
   setVehiclePickerOpen: (open: boolean) => void;
   setExportSheetOpen: (open: boolean) => void;
+  setImportSheetOpen: (open: boolean) => void;
+  setDemoCleanupOpen: (open: boolean) => void;
   setSyncSheetOpen: (open: boolean) => void;
   openNewRefuel: () => void;
   openEditRefuel: (log: FuelLog) => void;
   closeRefuelSheet: () => void;
+  openNewEntry: (type: ActiveEntryFormType) => void;
+  openEditEntry: (entry: GenericEntry) => void;
+  closeEntrySheet: () => void;
   setIsSyncing: (val: boolean) => void;
   setIsOnline: (val: boolean) => void;
   showToast: (text: string, tone?: ToastMessage['tone']) => void;
@@ -88,9 +98,13 @@ export const useAppStore = create<AppUIState>((set) => ({
   quickAddOpen: false,
   vehiclePickerOpen: false,
   exportSheetOpen: false,
+  importSheetOpen: false,
+  demoCleanupOpen: false,
   syncSheetOpen: false,
   refuelSheetOpen: false,
   editingFuelLog: null,
+  entrySheetType: null,
+  editingEntry: null,
   isSyncing: false,
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   toast: null,
@@ -106,12 +120,23 @@ export const useAppStore = create<AppUIState>((set) => ({
   setQuickAddOpen: (quickAddOpen) => set({ quickAddOpen }),
   setVehiclePickerOpen: (vehiclePickerOpen) => set({ vehiclePickerOpen }),
   setExportSheetOpen: (exportSheetOpen) => set({ exportSheetOpen }),
+  setImportSheetOpen: (importSheetOpen) => set({ importSheetOpen }),
+  setDemoCleanupOpen: (demoCleanupOpen) => set({ demoCleanupOpen }),
   setSyncSheetOpen: (syncSheetOpen) => set({ syncSheetOpen }),
   openNewRefuel: () =>
     set({ quickAddOpen: false, refuelSheetOpen: true, editingFuelLog: null }),
   openEditRefuel: (editingFuelLog) =>
     set({ quickAddOpen: false, refuelSheetOpen: true, editingFuelLog }),
   closeRefuelSheet: () => set({ refuelSheetOpen: false, editingFuelLog: null }),
+  openNewEntry: (entrySheetType) =>
+    set({ quickAddOpen: false, entrySheetType, editingEntry: null }),
+  openEditEntry: (editingEntry) => {
+    const t = editingEntry.type;
+    if (t === 'expense' || t === 'service' || t === 'income' || t === 'trip' || t === 'odometer') {
+      set({ quickAddOpen: false, entrySheetType: t, editingEntry });
+    }
+  },
+  closeEntrySheet: () => set({ entrySheetType: null, editingEntry: null }),
   setIsSyncing: (isSyncing) => set({ isSyncing }),
   setIsOnline: (isOnline) => set({ isOnline }),
   showToast: (text, tone = 'success') => {

@@ -1,94 +1,30 @@
+import { X } from 'lucide-react';
 import {
-  BellPlus,
-  CheckSquare,
-  Fuel,
-  Gauge,
-  Receipt,
-  Route,
-  TrendingUp,
-  Wrench,
-  X,
-} from 'lucide-react';
+  ENTRY_VISUAL_META,
+  EXTRA_QUICK_META,
+  type ActiveEntryFormType,
+  type EntryVisualMeta,
+} from '../lib/entryMeta';
 import { useAppStore } from '../store/useAppStore';
 
-interface QuickOption {
-  key: string;
-  label: string;
-  description: string;
-  color: string;
-  icon: typeof Fuel;
-  phase: 1 | 2;
+interface QuickOption extends EntryVisualMeta {
+  enabled: boolean;
 }
 
 const OPTIONS: QuickOption[] = [
-  {
-    key: 'refuel',
-    label: 'Ανεφοδιασμός',
-    description: 'Καύσιμα, λίτρα & κατανάλωση',
-    color: '#F57C00',
-    icon: Fuel,
-    phase: 1,
-  },
-  {
-    key: 'expense',
-    label: 'Δαπάνη',
-    description: 'Διόδια, πάρκινγκ, ασφάλεια',
-    color: '#E53935',
-    icon: Receipt,
-    phase: 2,
-  },
-  {
-    key: 'income',
-    label: 'Έσοδο',
-    description: 'Επιστροφές, δρομολόγια, έσοδα',
-    color: '#2E7D32',
-    icon: TrendingUp,
-    phase: 2,
-  },
-  {
-    key: 'service',
-    label: 'Επισκευή',
-    description: 'Σέρβις, συνεργείο, ανταλλακτικά',
-    color: '#6D4C41',
-    icon: Wrench,
-    phase: 2,
-  },
-  {
-    key: 'trip',
-    label: 'Διαδρομή',
-    description: 'Αφετηρία, προορισμός, χλμ',
-    color: '#1E88E5',
-    icon: Route,
-    phase: 2,
-  },
-  {
-    key: 'odometer',
-    label: 'Καταγραφή χιλιομετρητή',
-    description: 'Γρήγορη ενημέρωση χιλιομέτρων',
-    color: '#546E7A',
-    icon: Gauge,
-    phase: 2,
-  },
-  {
-    key: 'checklist',
-    label: 'Λίστα ελέγχου',
-    description: 'Έλεγχος ταξιδιού ή συντήρησης',
-    color: '#00897B',
-    icon: CheckSquare,
-    phase: 2,
-  },
-  {
-    key: 'reminder',
-    label: 'Υπενθύμιση',
-    description: 'Ημερομηνία ή χιλιόμετρα',
-    color: '#8E24AA',
-    icon: BellPlus,
-    phase: 2,
-  },
+  { ...ENTRY_VISUAL_META.refuel, enabled: true },
+  { ...ENTRY_VISUAL_META.expense, enabled: true },
+  { ...ENTRY_VISUAL_META.income, enabled: true },
+  { ...ENTRY_VISUAL_META.service, enabled: true },
+  { ...ENTRY_VISUAL_META.trip, enabled: true },
+  { ...ENTRY_VISUAL_META.odometer, label: 'Καταγραφή χιλιομετρητή', enabled: true },
+  { ...EXTRA_QUICK_META.checklist, enabled: false },
+  { ...EXTRA_QUICK_META.reminder, enabled: false },
 ];
 
 export function QuickAddMenu() {
-  const { quickAddOpen, setQuickAddOpen, openNewRefuel, showToast } = useAppStore();
+  const { quickAddOpen, setQuickAddOpen, openNewRefuel, openNewEntry, showToast } =
+    useAppStore();
 
   if (!quickAddOpen) return null;
 
@@ -97,8 +33,18 @@ export function QuickAddMenu() {
       openNewRefuel();
       return;
     }
+    if (
+      opt.key === 'expense' ||
+      opt.key === 'service' ||
+      opt.key === 'income' ||
+      opt.key === 'trip' ||
+      opt.key === 'odometer'
+    ) {
+      openNewEntry(opt.key as ActiveEntryFormType);
+      return;
+    }
     setQuickAddOpen(false);
-    showToast(`Η επιλογή «${opt.label}» θα ενεργοποιηθεί στη Φάση 2.`, 'info');
+    showToast(`Η επιλογή «${opt.label}» θα ενεργοποιηθεί σε επόμενη αναβάθμιση.`, 'info');
   };
 
   return (
@@ -136,9 +82,9 @@ export function QuickAddMenu() {
                 type="button"
                 onClick={() => handleSelect(opt)}
                 className={`relative flex items-center gap-3 p-3 rounded-2xl border text-left transition-all active:scale-[0.98] ${
-                  opt.phase === 1
-                    ? 'border-[#F57C00]/45 bg-[#F57C00]/10 dark:bg-[#F57C00]/15 ring-1 ring-[#F57C00]/25'
-                    : 'border-subtle bg-elevated hover:border-strong opacity-85'
+                  opt.enabled
+                    ? 'border-subtle bg-elevated hover:border-strong hover:bg-card shadow-xs'
+                    : 'border-subtle bg-elevated/60 opacity-65'
                 }`}
               >
                 <div
@@ -152,7 +98,7 @@ export function QuickAddMenu() {
                     {opt.label}
                   </div>
                   <div className="text-[11px] text-muted mt-0.5 truncate">
-                    {opt.phase === 1 ? opt.description : 'Φάση 2'}
+                    {opt.enabled ? opt.description : 'Προσεχώς'}
                   </div>
                 </div>
               </button>

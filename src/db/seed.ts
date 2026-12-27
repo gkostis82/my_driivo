@@ -1,18 +1,120 @@
-import type { CatalogItem, FuelLog, Reminder, Vehicle } from '../types/models';
+import type {
+  CatalogItem,
+  FuelLog,
+  GenericEntry,
+  Reminder,
+  SyncQueueItem,
+  SyncTable,
+  Vehicle,
+} from '../types/models';
 import { db, DEFAULT_SETTINGS } from './database';
 
 function nowIso(): string {
   return new Date().toISOString();
 }
 
+function makeQueueId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `sq_${crypto.randomUUID()}`;
+  }
+  return `sq_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
 function monthsAgoIso(monthsAgo: number, day: number, hour = 18, minute = 15): string {
   const now = new Date();
   const d = new Date(now.getFullYear(), now.getMonth() - monthsAgo, day, hour, minute, 0);
-  // Clamp to today if date landed in the future
   if (d > now) {
     d.setTime(now.getTime() - 2 * 60 * 60 * 1000);
   }
   return d.toISOString();
+}
+
+export function isDemoRecord(rec: { id: string; isDemo?: boolean }): boolean {
+  return Boolean(rec.isDemo) || /_demo_/i.test(rec.id);
+}
+
+export interface DemoDataSummary {
+  demoVehicles: Vehicle[];
+  demoFuelLogs: FuelLog[];
+  demoEntries: GenericEntry[];
+  demoReminders: Reminder[];
+  protectedDemoVehicleIds: string[];
+  realRecordsOnDemoVehicles: number;
+  removableDemoVehicles: Vehicle[];
+  firstRealVehicle: Vehicle | null;
+  total: number;
+  hasAnyDemo: boolean;
+}
+
+export function getDemoDataSummary(
+  vehicles: Vehicle[],
+  fuelLogs: FuelLog[],
+  entries: GenericEntry[],
+  reminders: Reminder[]
+): DemoDataSummary {
+  const activeVehicles = vehicles.filter((v) => !v.deletedAt);
+  const activeFuel = fuelLogs.filter((l) => !l.deletedAt);
+  const activeEntries = entries.filter((e) => !e.deletedAt);
+  const activeReminders = reminders.filter((r) => !r.deletedAt);
+
+  const demoVehicles = activeVehicles.filter(isDemoRecord);
+  const demoFuelLogs = activeFuel.filter(isDemoRecord);
+  const demoEntries = activeEntries.filter(isDemoRecord);
+  const demoReminders = activeReminders.filter(isDemoRecord);
+
+  // Protect any demo vehicle that currently holds non-demo real records
+  const protectedSet = new Set<string>();
+  let realRecordsOnDemoVehicles = 0;
+  const demoVehIds = new Set(demoVehicles.map((v) => v.id));
+
+  for (const l of activeFuel) {
+    if (!isDemoRecord(l) && demoVehIds.has(l.vehicleId)) {
+      protectedSet.add(l.vehicleId);
+      realRecordsOnDemoVehicles++;
+    }
+  }
+  for (const e of activeEntries) {
+    if (!isDemoRecord(e) && demoVehIds.has(e.vehicleId)) {
+      protectedSet.add(e.vehicleId);
+      realRecordsOnDemoVehicles++;
+    }
+  }
+  for (const r of activeReminders) {
+    if (!isDemoRecord(r) && demoVehIds.has(r.vehicleId)) {
+      protectedSet.add(r.vehicleId);
+      realRecordsOnDemoVehicles++;
+    }
+  }
+
+  const removableDemoVehicles = demoVehicles.filter((v) => !protectedSet.has(v.id));
+  const realActiveVehicles = activeVehicles.filter((v) => !isDemoRecord(v) && !v.isArchived);
+  const firstRealVehicle =
+    realActiveVehicles.find((v) => v.isDefault) ?? realActiveVehicles[0] ?? null;
+
+  const total =
+    removableDemoVehicles.length +
+    demoFuelLogs.length +
+    demoEntries.length +
+    demoReminders.length;
+
+  const hasAnyDemo =
+    demoVehicles.length > 0 ||
+    demoFuelLogs.length > 0 ||
+    demoEntries.length > 0 ||
+    demoReminders.length > 0;
+
+  return {
+    demoVehicles,
+    demoFuelLogs,
+    demoEntries,
+    demoReminders,
+    protectedDemoVehicleIds: Array.from(protectedSet),
+    realRecordsOnDemoVehicles,
+    removableDemoVehicles,
+    firstRealVehicle,
+    total,
+    hasAnyDemo,
+  };
 }
 
 export const INITIAL_CATALOGS: CatalogItem[] = [
@@ -34,6 +136,41 @@ export const INITIAL_CATALOGS: CatalogItem[] = [
   { id: 'pm_card', kind: 'payment_method', name: 'Κάρτα', color: '#1E88E5', isActive: true, sortOrder: 1, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
   { id: 'pm_cash', kind: 'payment_method', name: 'Μετρητά', color: '#2E7D32', isActive: true, sortOrder: 2, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
   { id: 'pm_apple_google_pay', kind: 'payment_method', name: 'Google / Apple Pay', color: '#546E7A', isActive: true, sortOrder: 3, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+
+  // Expense categories (Phase 2)
+  { id: 'exp_tolls', kind: 'expense_type', name: 'Διόδια', color: '#E53935', isActive: true, sortOrder: 1, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'exp_parking', kind: 'expense_type', name: 'Πάρκινγκ', color: '#D81B60', isActive: true, sortOrder: 2, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'exp_insurance', kind: 'expense_type', name: 'Ασφάλεια', color: '#8E24AA', isActive: true, sortOrder: 3, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'exp_road_tax', kind: 'expense_type', name: 'Τέλη κυκλοφορίας', color: '#5E35B1', isActive: true, sortOrder: 4, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'exp_wash', kind: 'expense_type', name: 'Πλύσιμο / Καθαρισμός', color: '#039BE5', isActive: true, sortOrder: 5, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'exp_fine', kind: 'expense_type', name: 'Πρόστιμο', color: '#C62828', isActive: true, sortOrder: 6, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'exp_accessories', kind: 'expense_type', name: 'Αξεσουάρ', color: '#FB8C00', isActive: true, sortOrder: 7, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'exp_other', kind: 'expense_type', name: 'Άλλη δαπάνη', color: '#757575', isActive: true, sortOrder: 8, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+
+  // Service types (Phase 2)
+  { id: 'srv_oil', kind: 'service_type', name: 'Αλλαγή λαδιών', color: '#6D4C41', isActive: true, sortOrder: 1, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_regular', kind: 'service_type', name: 'Τακτικό σέρβις', color: '#5D4037', isActive: true, sortOrder: 2, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_tires', kind: 'service_type', name: 'Ελαστικά / Ζυγοστάθμιση', color: '#455A64', isActive: true, sortOrder: 3, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_brakes', kind: 'service_type', name: 'Φρένα', color: '#BF360C', isActive: true, sortOrder: 4, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_battery', kind: 'service_type', name: 'Μπαταρία', color: '#F57C00', isActive: true, sortOrder: 5, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_kteo', kind: 'service_type', name: 'ΚΤΕΟ / Κάρτα καυσαερίων', color: '#006978', isActive: true, sortOrder: 6, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_mechanical', kind: 'service_type', name: 'Μηχανική επισκευή', color: '#8D6E63', isActive: true, sortOrder: 7, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_electrical', kind: 'service_type', name: 'Ηλεκτρολογικά', color: '#1976D2', isActive: true, sortOrder: 8, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'srv_other', kind: 'service_type', name: 'Άλλη επισκευή', color: '#757575', isActive: true, sortOrder: 9, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+
+  // Workshops (Phase 2)
+  { id: 'ws_authorized', kind: 'workshop', name: 'Εξουσιοδοτημένο συνεργείο', color: '#6D4C41', isActive: true, sortOrder: 1, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'ws_general', kind: 'workshop', name: 'Γενικό συνεργείο', color: '#546E7A', isActive: true, sortOrder: 2, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'ws_tires', kind: 'workshop', name: 'Βουλκανιζατέρ', color: '#455A64', isActive: true, sortOrder: 3, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'ws_electric', kind: 'workshop', name: 'Ηλεκτρολόγος', color: '#1E88E5', isActive: true, sortOrder: 4, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'ws_bodyshop', kind: 'workshop', name: 'Φανοποιείο', color: '#8D6E63', isActive: true, sortOrder: 5, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+
+  // Income types (Phase 2)
+  { id: 'inc_reimbursement', kind: 'income_type', name: 'Επιστροφή εξόδων', color: '#2E7D32', isActive: true, sortOrder: 1, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'inc_mileage', kind: 'income_type', name: 'Αποζημίωση χιλιομέτρων', color: '#388E3C', isActive: true, sortOrder: 2, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'inc_ride', kind: 'income_type', name: 'Δρομολόγιο / Μεταφορά', color: '#00897B', isActive: true, sortOrder: 3, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'inc_subsidy', kind: 'income_type', name: 'Επιδότηση', color: '#43A047', isActive: true, sortOrder: 4, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
+  { id: 'inc_other', kind: 'income_type', name: 'Άλλο έσοδο', color: '#66BB6A', isActive: true, sortOrder: 5, updatedAt: '2026-01-01T00:00:00.000Z', syncStatus: 'synced' },
 ];
 
 export const DEMO_VEHICLE_ID = 'veh_demo_default';
@@ -171,6 +308,85 @@ export function buildDemoFuelLogs(vehicleId: string): FuelLog[] {
   }));
 }
 
+export function buildDemoEntries(vehicleId: string): GenericEntry[] {
+  const ts = nowIso();
+  const rows: Array<Omit<GenericEntry, 'vehicleId' | 'updatedAt' | 'syncStatus' | 'isDemo'>> = [
+    {
+      id: 'ent_demo_exp_1',
+      type: 'expense',
+      dateTime: monthsAgoIso(2, 6, 11, 20),
+      odometerKm: 41980,
+      amount: 14.8,
+      categoryId: 'exp_tolls',
+      paymentMethodId: 'pm_card',
+      driver: 'Κώστας',
+      notes: 'Διόδια Αθηνών–Κορίνθου μετ’ επιστροφής',
+      metadata: { place: 'Ολυμπία Οδός' },
+    },
+    {
+      id: 'ent_demo_srv_1',
+      type: 'service',
+      dateTime: monthsAgoIso(1, 18, 10, 0),
+      odometerKm: 43450,
+      amount: 145.0,
+      categoryId: 'srv_regular',
+      vendorId: 'ws_authorized',
+      paymentMethodId: 'pm_card',
+      driver: 'Κώστας',
+      notes: 'Λάδια, φίλτρο λαδιού, φίλτρο καμπίνας & έλεγχος υβριδικού',
+      metadata: { workshopName: 'Toyota Service', parts: 'Φίλτρα & 5W-30' },
+    },
+    {
+      id: 'ent_demo_inc_1',
+      type: 'income',
+      dateTime: monthsAgoIso(1, 22, 16, 30),
+      odometerKm: 43720,
+      amount: 85.0,
+      categoryId: 'inc_mileage',
+      paymentMethodId: 'pm_card',
+      driver: 'Κώστας',
+      notes: 'Εταιρική αποζημίωση εκτός έδρας μετακίνησης',
+      metadata: { source: 'Εργοδότης' },
+    },
+    {
+      id: 'ent_demo_trip_1',
+      type: 'trip',
+      dateTime: monthsAgoIso(0, 12, 8, 15),
+      odometerKm: 44840,
+      driver: 'Κώστας',
+      notes: 'Επαγγελματική συνάντηση',
+      metadata: {
+        origin: 'Αθήνα',
+        destination: 'Χαλκίδα',
+        startOdometerKm: 44680,
+        endOdometerKm: 44840,
+        distanceKm: 160,
+        purpose: 'business',
+      },
+    },
+    {
+      id: 'ent_demo_exp_2',
+      type: 'expense',
+      dateTime: monthsAgoIso(0, 16, 14, 0),
+      odometerKm: 44960,
+      amount: 18.0,
+      categoryId: 'exp_wash',
+      paymentMethodId: 'pm_cash',
+      driver: 'Κώστας',
+      notes: 'Μέσα–έξω καθαρισμός',
+      metadata: { place: 'Auto Spa' },
+    },
+  ];
+
+  return rows.map((r) => ({
+    ...r,
+    vehicleId,
+    updatedAt: ts,
+    syncStatus: 'pending',
+    isDemo: true,
+  }));
+}
+
 export function buildDemoReminders(vehicleId: string): Reminder[] {
   const ts = nowIso();
   const inTwoWeeks = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
@@ -211,11 +427,13 @@ export function ensureDatabaseSeeded(): Promise<void> {
     seedPromise = (async () => {
       await db.transaction(
         'rw',
-        [db.catalogs, db.vehicles, db.fuelLogs, db.reminders, db.settings],
+        [db.catalogs, db.vehicles, db.fuelLogs, db.entries, db.reminders, db.settings],
         async () => {
-          const catalogCount = await db.catalogs.count();
-          if (catalogCount === 0) {
-            await db.catalogs.bulkPut(INITIAL_CATALOGS);
+          // Incrementally add any new default catalog items (safe for Phase 1/2 upgrades)
+          const existingCatalogIds = new Set(await db.catalogs.toCollection().primaryKeys());
+          const missingCatalogs = INITIAL_CATALOGS.filter((c) => !existingCatalogIds.has(c.id));
+          if (missingCatalogs.length > 0) {
+            await db.catalogs.bulkPut(missingCatalogs);
           }
 
           const settings = await db.settings.get('app_settings');
@@ -225,6 +443,7 @@ export function ensureDatabaseSeeded(): Promise<void> {
             const demoVehicle = buildDemoVehicle();
             await db.vehicles.put(demoVehicle);
             await db.fuelLogs.bulkPut(buildDemoFuelLogs(demoVehicle.id));
+            await db.entries.bulkPut(buildDemoEntries(demoVehicle.id));
             await db.reminders.bulkPut(buildDemoReminders(demoVehicle.id));
 
             await db.settings.put({
@@ -247,44 +466,214 @@ export function ensureDatabaseSeeded(): Promise<void> {
   return seedPromise;
 }
 
-export async function clearDemoEntries(): Promise<number> {
-  return db.transaction('rw', [db.fuelLogs, db.reminders, db.vehicles], async () => {
-    const demoLogs = await db.fuelLogs.filter((l) => Boolean(l.isDemo)).toArray();
-    const demoRems = await db.reminders.filter((r) => Boolean(r.isDemo)).toArray();
-    const ts = nowIso();
+export interface ClearDemoResult {
+  deletedVehicles: number;
+  deletedFuelLogs: number;
+  deletedEntries: number;
+  deletedReminders: number;
+  totalDeleted: number;
+  nextActiveVehicleId: string | null;
+}
 
-    if (demoLogs.length > 0) {
-      await db.fuelLogs.bulkPut(
-        demoLogs.map((l) => ({ ...l, deletedAt: ts, updatedAt: ts, syncStatus: 'pending' }))
-      );
-    }
-    if (demoRems.length > 0) {
-      await db.reminders.bulkPut(
-        demoRems.map((r) => ({ ...r, deletedAt: ts, updatedAt: ts, syncStatus: 'pending' }))
-      );
-    }
+/**
+ * Safely soft-deletes all demo records (isDemo: true or *_demo_* IDs) and enqueues
+ * deletions to syncQueue for Google Sheets sync. Protects any demo vehicle that has
+ * real non-demo records attached, and switches active/default vehicle to the first
+ * real active vehicle (e.g., Honda PCX 125) when needed.
+ */
+export async function clearAllDemoData(options?: {
+  includeProtectedDemoVehicles?: boolean;
+}): Promise<ClearDemoResult> {
+  const includeProtected = Boolean(options?.includeProtectedDemoVehicles);
+  return db.transaction(
+    'rw',
+    [db.vehicles, db.fuelLogs, db.entries, db.reminders, db.settings, db.syncQueue],
+    async () => {
+      const [allVehicles, allFuel, allEntries, allReminders, settings] = await Promise.all([
+        db.vehicles.toArray(),
+        db.fuelLogs.toArray(),
+        db.entries.toArray(),
+        db.reminders.toArray(),
+        db.settings.get('app_settings'),
+      ]);
 
-    // Recalculate current odometer on affected vehicles
-    const vehicles = await db.vehicles.toArray();
-    for (const v of vehicles) {
-      const remaining = await db.fuelLogs
-        .where('vehicleId')
-        .equals(v.id)
-        .filter((l) => !l.deletedAt)
-        .toArray();
-      const maxOdo = remaining.reduce(
-        (max, l) => Math.max(max, l.odometerKm),
-        v.initialOdometerKm
-      );
-      await db.vehicles.put({
-        ...v,
-        currentOdometerKm: maxOdo,
-        isDemo: false,
-        updatedAt: ts,
-        syncStatus: 'pending',
+      const summary = getDemoDataSummary(allVehicles, allFuel, allEntries, allReminders);
+      const ts = nowIso();
+      const queueItems: SyncQueueItem[] = [];
+
+      const pushQueue = (table: SyncTable, operation: 'upsert' | 'delete', rec: { id: string }) => {
+        queueItems.push({
+          id: makeQueueId(),
+          table,
+          recordId: rec.id,
+          operation,
+          payload: rec,
+          createdAt: ts,
+          retries: 0,
+          lastError: null,
+        });
+      };
+
+      const vehiclesToRemove = includeProtected
+        ? summary.demoVehicles
+        : summary.removableDemoVehicles;
+      const removedVehIds = new Set(vehiclesToRemove.map((v) => v.id));
+
+      const fuelToDelete = includeProtected
+        ? allFuel.filter((l) => !l.deletedAt && (isDemoRecord(l) || removedVehIds.has(l.vehicleId)))
+        : summary.demoFuelLogs;
+
+      const entriesToDelete = includeProtected
+        ? allEntries.filter(
+            (e) => !e.deletedAt && (isDemoRecord(e) || removedVehIds.has(e.vehicleId))
+          )
+        : summary.demoEntries;
+
+      const remindersToDelete = includeProtected
+        ? allReminders.filter(
+            (r) => !r.deletedAt && (isDemoRecord(r) || removedVehIds.has(r.vehicleId))
+          )
+        : summary.demoReminders;
+
+      if (fuelToDelete.length > 0) {
+        const deleted = fuelToDelete.map((l) => ({
+          ...l,
+          deletedAt: ts,
+          updatedAt: ts,
+          syncStatus: 'pending' as const,
+        }));
+        await db.fuelLogs.bulkPut(deleted);
+        deleted.forEach((d) => pushQueue('fuelLogs', 'delete', d));
+      }
+
+      if (entriesToDelete.length > 0) {
+        const deleted = entriesToDelete.map((e) => ({
+          ...e,
+          deletedAt: ts,
+          updatedAt: ts,
+          syncStatus: 'pending' as const,
+        }));
+        await db.entries.bulkPut(deleted);
+        deleted.forEach((d) => pushQueue('entries', 'delete', d));
+      }
+
+      if (remindersToDelete.length > 0) {
+        const deleted = remindersToDelete.map((r) => ({
+          ...r,
+          deletedAt: ts,
+          updatedAt: ts,
+          syncStatus: 'pending' as const,
+        }));
+        await db.reminders.bulkPut(deleted);
+        deleted.forEach((d) => pushQueue('reminders', 'delete', d));
+      }
+
+      if (vehiclesToRemove.length > 0) {
+        const deletedVehs = vehiclesToRemove.map((v) => ({
+          ...v,
+          isDefault: false,
+          deletedAt: ts,
+          updatedAt: ts,
+          syncStatus: 'pending' as const,
+        }));
+        await db.vehicles.bulkPut(deletedVehs);
+        deletedVehs.forEach((v) => pushQueue('vehicles', 'delete', v));
+      }
+
+      // Update remaining active vehicles (clear isDemo flag on protected ones & recalculate odometer)
+      const remainingVehicles = await db.vehicles.filter((v) => !v.deletedAt).toArray();
+      const remainingActive = remainingVehicles.filter((v) => !v.isArchived);
+
+      for (const v of remainingVehicles) {
+        const [remLogs, remEntries] = await Promise.all([
+          db.fuelLogs
+            .where('vehicleId')
+            .equals(v.id)
+            .filter((l) => !l.deletedAt)
+            .toArray(),
+          db.entries
+            .where('vehicleId')
+            .equals(v.id)
+            .filter((e) => !e.deletedAt && typeof e.odometerKm === 'number')
+            .toArray(),
+        ]);
+        const maxLogOdo = remLogs.reduce((m, l) => Math.max(m, l.odometerKm), v.initialOdometerKm);
+        const maxOdo = remEntries.reduce((m, e) => Math.max(m, e.odometerKm ?? 0), maxLogOdo);
+
+        if (maxOdo !== v.currentOdometerKm || v.isDemo) {
+          const updated: Vehicle = {
+            ...v,
+            currentOdometerKm: maxOdo,
+            isDemo: false,
+            updatedAt: ts,
+            syncStatus: 'pending',
+          };
+          await db.vehicles.put(updated);
+          pushQueue('vehicles', 'upsert', updated);
+        }
+      }
+
+      // Ensure an active & default vehicle is selected (e.g. Honda PCX 125)
+      const currentActiveId = settings?.activeVehicleId ?? null;
+      let nextActiveVehicleId =
+        currentActiveId && !removedVehIds.has(currentActiveId) ? currentActiveId : null;
+
+      if (!nextActiveVehicleId) {
+        const preferred =
+          summary.firstRealVehicle ??
+          remainingActive.find((v) => v.isDefault) ??
+          remainingActive[0] ??
+          null;
+        nextActiveVehicleId = preferred?.id ?? null;
+      }
+
+      if (nextActiveVehicleId) {
+        const hasDefault = remainingActive.some((v) => v.isDefault);
+        if (!hasDefault) {
+          const target = await db.vehicles.get(nextActiveVehicleId);
+          if (target && !target.deletedAt) {
+            const promoted: Vehicle = {
+              ...target,
+              isDefault: true,
+              updatedAt: ts,
+              syncStatus: 'pending',
+            };
+            await db.vehicles.put(promoted);
+            pushQueue('vehicles', 'upsert', promoted);
+          }
+        }
+      }
+
+      await db.settings.put({
+        ...DEFAULT_SETTINGS,
+        ...(settings ?? {}),
+        id: 'app_settings',
+        activeVehicleId: nextActiveVehicleId,
       });
-    }
 
-    return demoLogs.length + demoRems.length;
-  });
+      if (queueItems.length > 0) {
+        await db.syncQueue.bulkPut(queueItems);
+      }
+
+      const totalDeleted =
+        vehiclesToRemove.length +
+        fuelToDelete.length +
+        entriesToDelete.length +
+        remindersToDelete.length;
+
+      return {
+        deletedVehicles: vehiclesToRemove.length,
+        deletedFuelLogs: fuelToDelete.length,
+        deletedEntries: entriesToDelete.length,
+        deletedReminders: remindersToDelete.length,
+        totalDeleted,
+        nextActiveVehicleId,
+      };
+    }
+  );
+}
+
+export async function clearDemoEntries(): Promise<number> {
+  const res = await clearAllDemoData();
+  return res.totalDeleted;
 }

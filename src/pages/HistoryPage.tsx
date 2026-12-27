@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownRight,
+  ArrowRight,
   ArrowUpRight,
   Bell,
+  Building2,
   CalendarDays,
   CloudUpload,
   Droplets,
@@ -15,56 +17,119 @@ import {
   Trash2,
 } from 'lucide-react';
 import { differenceInCalendarDays, parseISO } from 'date-fns';
-import type { CatalogItem, FuelLog, Reminder, Vehicle } from '../types/models';
+import type {
+  CatalogItem,
+  EnrichedFuelLog,
+  FuelLog,
+  GenericEntry,
+  Reminder,
+  Vehicle,
+} from '../types/models';
 import {
   buildMonthlyFuelSummaries,
   enrichFuelLogs,
   estimateNextRefuel,
 } from '../lib/fuelMath';
 import {
+  ENTRY_VISUAL_META,
+  getTripPurposeLabel,
+  isActiveEntryFormType,
+  type TimelineCategory,
+} from '../lib/entryMeta';
+import {
   formatConsumption,
   formatCurrency,
   formatDateShort,
   formatKm,
   formatLiters,
+  formatMonthTitle,
   formatNumber,
   formatPricePerLiter,
   formatTime,
   formatWeekdayDay,
 } from '../lib/format';
-import { clearDemoEntries } from '../db/seed';
+import { isDemoRecord } from '../db/seed';
 import { useAppStore } from '../store/useAppStore';
 
 interface HistoryPageProps {
   activeVehicle: Vehicle | null;
   fuelLogs: FuelLog[];
+  entries: GenericEntry[];
   reminders: Reminder[];
   catalogs: CatalogItem[];
 }
 
+type TimelineFilter = 'all' | TimelineCategory;
+
+type TimelineItem =
+  | { kind: 'fuel'; id: string; dateTime: string; odometerKm: number; log: EnrichedFuelLog }
+  | { kind: 'entry'; id: string; dateTime: string; odometerKm: number; entry: GenericEntry };
+
+interface MonthlyTimelineGroup {
+  monthKey: string;
+  label: string;
+  totalExpenses: number;
+  totalIncome: number;
+  totalLiters: number;
+  totalDistanceKm: number;
+  distancePerDay: number | null;
+  avgConsumptionL100: number | null;
+  avgPricePerLiter: number | null;
+  efficiencyDeltaL100: number | null;
+  efficiencyDeltaPct: number | null;
+  previousMonthLabel: string | null;
+  items: TimelineItem[];
+}
+
+const FILTER_OPTIONS: Array<{ key: TimelineFilter; label: string; color?: string }> = [
+  { key: 'all', label: 'Όλα' },
+  { key: 'refuel', label: 'Ανεφοδιασμός', color: ENTRY_VISUAL_META.refuel.color },
+  { key: 'expense', label: 'Δαπάνη', color: ENTRY_VISUAL_META.expense.color },
+  { key: 'service', label: 'Επισκευή', color: ENTRY_VISUAL_META.service.color },
+  { key: 'income', label: 'Έσοδο', color: ENTRY_VISUAL_META.income.color },
+  { key: 'trip', label: 'Διαδρομή', color: ENTRY_VISUAL_META.trip.color },
+  { key: 'odometer', label: 'Χιλιομετρητής', color: ENTRY_VISUAL_META.odometer.color },
+];
+
 export function HistoryPage({
   activeVehicle,
   fuelLogs,
+  entries,
   reminders,
   catalogs,
 }: HistoryPageProps) {
-  const { searchQuery, openEditRefuel, openNewRefuel, showToast } = useAppStore();
+  const {
+    searchQuery,
+    openEditRefuel,
+    openEditEntry,
+    setQuickAddOpen,
+    setDemoCleanupOpen,
+  } = useAppStore();
+
+  const [typeFilter, setTypeFilter] = useState<TimelineFilter>('all');
 
   const catalogById = useMemo(
     () => new Map(catalogs.map((c) => [c.id, c])),
     [catalogs]
   );
 
-  const enrichedAll = useMemo(() => enrichFuelLogs(fuelLogs), [fuelLogs]);
+  const enrichedAllFuel = useMemo(() => enrichFuelLogs(fuelLogs), [fuelLogs]);
 
-  const filteredLogs = useMemo(() => {
+  const activeEntries = useMemo(
+    () => entries.filter((e) => !e.deletedAt && isActiveEntryFormType(e.type)),
+    [entries]
+  );
+
+  const filteredFuel = useMemo(() => {
+    if (typeFilter !== 'all' && typeFilter !== 'refuel') return [];
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return enrichedAll;
-    return enrichedAll.filter((l) => {
+    if (!q) return enrichedAllFuel;
+    return enrichedAllFuel.filter((l) => {
       const station = l.stationId ? catalogById.get(l.stationId)?.name ?? '' : '';
       const fuelType = catalogById.get(l.fuelTypeId)?.name ?? '';
       const payment = l.paymentMethodId ? catalogById.get(l.paymentMethodId)?.name ?? '' : '';
       const haystack = [
+        'ανεφοδιασμός',
         station,
         fuelType,
         payment,
@@ -77,21 +142,149 @@ export function HistoryPage({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [enrichedAll, searchQuery, catalogById]);
+  }, [enrichedAllFuel, searchQuery, catalogById, typeFilter]);
 
-  const monthlySummaries = useMemo(
-    () => buildMonthlyFuelSummaries(filteredLogs),
-    [filteredLogs]
-  );
+  const filteredEntries = useMemo(() => {
+    const byType =
+      typeFilter === 'all'
+        ? activeEntries
+        : typeFilter === 'refuel'
+          ? []
+          : activeEntries.filter((e) => e.type === typeFilter);
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return byType;
+    return byType.filter((e) => {
+      const meta = isActiveEntryFormType(e.type) ? ENTRY_VISUAL_META[e.type] : null;
+      const cat = e.categoryId ? catalogById.get(e.categoryId)?.name ?? '' : '';
+      const vendor = e.vendorId ? catalogById.get(e.vendorId)?.name ?? '' : '';
+      const payment = e.paymentMethodId ? catalogById.get(e.paymentMethodId)?.name ?? '' : '';
+      const md = e.metadata ?? {};
+      const haystack = [
+        meta?.label ?? e.type,
+        cat,
+        vendor,
+        payment,
+        e.driver ?? '',
+        e.notes ?? '',
+        e.odometerKm !== undefined ? String(e.odometerKm) : '',
+        e.amount !== undefined ? String(e.amount) : '',
+        typeof md.place === 'string' ? md.place : '',
+        typeof md.workshopName === 'string' ? md.workshopName : '',
+        typeof md.parts === 'string' ? md.parts : '',
+        typeof md.source === 'string' ? md.source : '',
+        typeof md.origin === 'string' ? md.origin : '',
+        typeof md.destination === 'string' ? md.destination : '',
+        formatDateShort(e.dateTime),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [activeEntries, searchQuery, catalogById, typeFilter]);
+
+  const monthlyGroups = useMemo<MonthlyTimelineGroup[]>(() => {
+    const fuelMonthSummaries = buildMonthlyFuelSummaries(filteredFuel);
+    const fuelSummaryByMonth = new Map(fuelMonthSummaries.map((m) => [m.monthKey, m]));
+
+    const itemsByMonth = new Map<string, TimelineItem[]>();
+    const addItem = (item: TimelineItem) => {
+      const key = item.dateTime.slice(0, 7);
+      const list = itemsByMonth.get(key) ?? [];
+      list.push(item);
+      itemsByMonth.set(key, list);
+    };
+
+    for (const log of filteredFuel) {
+      addItem({
+        kind: 'fuel',
+        id: log.id,
+        dateTime: log.dateTime,
+        odometerKm: log.odometerKm,
+        log,
+      });
+    }
+    for (const entry of filteredEntries) {
+      addItem({
+        kind: 'entry',
+        id: entry.id,
+        dateTime: entry.dateTime,
+        odometerKm: entry.odometerKm ?? 0,
+        entry,
+      });
+    }
+
+    const sortedMonths = Array.from(itemsByMonth.keys()).sort((a, b) => b.localeCompare(a));
+
+    return sortedMonths.map((monthKey) => {
+      const items = (itemsByMonth.get(monthKey) ?? []).sort((a, b) => {
+        const dt = b.dateTime.localeCompare(a.dateTime);
+        if (dt !== 0) return dt;
+        return b.odometerKm - a.odometerKm;
+      });
+
+      const fuelSum = fuelSummaryByMonth.get(monthKey);
+      let expenseTotal = fuelSum?.totalCost ?? 0;
+      let incomeTotal = 0;
+      let tripDistTotal = 0;
+
+      for (const item of items) {
+        if (item.kind !== 'entry') continue;
+        const { entry } = item;
+        if ((entry.type === 'expense' || entry.type === 'service') && entry.amount) {
+          expenseTotal += entry.amount;
+        } else if (entry.type === 'income' && entry.amount) {
+          incomeTotal += entry.amount;
+        } else if (entry.type === 'trip') {
+          const dist = typeof entry.metadata?.distanceKm === 'number' ? entry.metadata.distanceKm : 0;
+          tripDistTotal += dist;
+        }
+      }
+
+      const totalDistanceKm =
+        fuelSum && fuelSum.totalDistanceKm > 0 ? fuelSum.totalDistanceKm : Math.round(tripDistTotal);
+
+      const [year, month] = monthKey.split('-').map(Number);
+      const daysInMonth = new Date(year, month, 0).getDate();
+      const now = new Date();
+      const isCurrentMonth = now.getFullYear() === year && now.getMonth() + 1 === month;
+      const daysCovered = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+      const distancePerDay =
+        fuelSum?.distancePerDay ??
+        (totalDistanceKm > 0 ? Math.round((totalDistanceKm / daysCovered) * 10) / 10 : null);
+
+      return {
+        monthKey,
+        label: fuelSum?.label ?? formatMonthTitle(monthKey),
+        totalExpenses: Math.round((expenseTotal + Number.EPSILON) * 100) / 100,
+        totalIncome: Math.round((incomeTotal + Number.EPSILON) * 100) / 100,
+        totalLiters: fuelSum?.totalLiters ?? 0,
+        totalDistanceKm,
+        distancePerDay,
+        avgConsumptionL100: fuelSum?.avgConsumptionL100 ?? null,
+        avgPricePerLiter: fuelSum?.avgPricePerLiter ?? null,
+        efficiencyDeltaL100: fuelSum?.efficiencyDeltaL100 ?? null,
+        efficiencyDeltaPct: fuelSum?.efficiencyDeltaPct ?? null,
+        previousMonthLabel: fuelSum?.previousMonthLabel ?? null,
+        items,
+      };
+    });
+  }, [filteredFuel, filteredEntries]);
+
+  const totalFilteredCount = filteredFuel.length + filteredEntries.length;
 
   const nextRefuel = useMemo(
-    () => estimateNextRefuel(enrichedAll, activeVehicle),
-    [enrichedAll, activeVehicle]
+    () => estimateNextRefuel(enrichedAllFuel, activeVehicle),
+    [enrichedAllFuel, activeVehicle]
   );
 
   const hasDemoData = useMemo(
-    () => fuelLogs.some((l) => l.isDemo) || reminders.some((r) => r.isDemo),
-    [fuelLogs, reminders]
+    () =>
+      (activeVehicle ? isDemoRecord(activeVehicle) : false) ||
+      fuelLogs.some(isDemoRecord) ||
+      entries.some(isDemoRecord) ||
+      reminders.some(isDemoRecord),
+    [activeVehicle, fuelLogs, entries, reminders]
   );
 
   const activeReminders = useMemo(
@@ -99,12 +292,8 @@ export function HistoryPage({
     [reminders]
   );
 
-  const handleClearDemo = async () => {
-    if (!window.confirm('Να διαγραφούν όλα τα δοκιμαστικά (demo) δεδομένα; Θα κρατήσετε το όχημά σας καθαρό.')) {
-      return;
-    }
-    const count = await clearDemoEntries();
-    showToast(`Διαγράφηκαν ${count} demo καταχωρήσεις.`, 'info');
+  const handleClearDemo = () => {
+    setDemoCleanupOpen(true);
   };
 
   return (
@@ -265,41 +454,76 @@ export function HistoryPage({
         </div>
       )}
 
+      {/* Type Filter Chips */}
+      <div
+        role="group"
+        aria-label="Φίλτρο τύπου καταχώρησης"
+        className="flex items-center gap-1.5 overflow-x-auto no-scrollbar -mx-3.5 px-3.5 sm:mx-0 sm:px-0 pb-0.5"
+      >
+        {FILTER_OPTIONS.map((opt) => {
+          const active = typeFilter === opt.key;
+          return (
+            <button
+              key={opt.key}
+              type="button"
+              aria-pressed={active}
+              onClick={() => setTypeFilter(opt.key)}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                active
+                  ? 'bg-petrol text-white border-transparent shadow-xs'
+                  : 'bg-card text-secondary border-subtle hover:text-primary hover:border-strong'
+              }`}
+            >
+              {opt.color && (
+                <span
+                  aria-hidden="true"
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: active ? '#ffffff' : opt.color }}
+                />
+              )}
+              <span>{opt.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
       {/* Search result count */}
       {searchQuery.trim() && (
         <div className="text-xs font-medium text-secondary px-1">
-          Αποτελέσματα για «<span className="text-primary font-semibold">{searchQuery.trim()}</span>»: {filteredLogs.length}
+          Αποτελέσματα για «<span className="text-primary font-semibold">{searchQuery.trim()}</span>»: {totalFilteredCount}
         </div>
       )}
 
       {/* Empty State */}
-      {monthlySummaries.length === 0 ? (
+      {monthlyGroups.length === 0 ? (
         <div className="bg-card rounded-3xl border border-subtle p-8 text-center my-6">
-          <div className="w-16 h-16 rounded-2xl bg-[#F57C00]/15 text-[#F57C00] flex items-center justify-center mx-auto mb-4">
+          <div className="w-16 h-16 rounded-2xl bg-petrol-soft text-[#006978] dark:text-[#4dd0e1] flex items-center justify-center mx-auto mb-4">
             <Fuel className="w-8 h-8" />
           </div>
           <h3 className="text-lg font-bold text-primary">
-            {searchQuery.trim() ? 'Δεν βρέθηκαν καταχωρήσεις' : 'Κανένας ανεφοδιασμός ακόμα'}
+            {searchQuery.trim() || typeFilter !== 'all'
+              ? 'Δεν βρέθηκαν καταχωρήσεις'
+              : 'Καμία καταχώρηση ακόμα'}
           </h3>
           <p className="text-sm text-secondary mt-1.5 max-w-sm mx-auto">
-            {searchQuery.trim()
-              ? 'Δοκιμάστε διαφορετικό όρο αναζήτησης ή καθαρίστε το φίλτρο.'
-              : 'Καταχωρήστε τον πρώτο σας ανεφοδιασμό για να δείτε κατανάλωση L/100km, απόσταση/ημέρα και μηνιαία στατιστικά.'}
+            {searchQuery.trim() || typeFilter !== 'all'
+              ? 'Δοκιμάστε διαφορετικό φίλτρο ή καθαρίστε την αναζήτηση.'
+              : 'Προσθέστε ανεφοδιασμό, δαπάνη, επισκευή, έσοδο, διαδρομή ή χιλιομετρητή από το κουμπί (+).'}
           </p>
-          {!searchQuery.trim() && (
+          {!searchQuery.trim() && typeFilter === 'all' && (
             <button
               type="button"
-              onClick={openNewRefuel}
+              onClick={() => setQuickAddOpen(true)}
               className="mt-5 px-5 py-2.5 rounded-xl bg-petrol text-white font-semibold text-sm hover:brightness-110 active:scale-95 transition-all"
             >
-              + Νέος ανεφοδιασμός
+              + Νέα καταχώρηση
             </button>
           )}
         </div>
       ) : (
         /* Monthly Timeline with Road Line on Left */
         <div className="space-y-6">
-          {monthlySummaries.map((month) => {
+          {monthlyGroups.map((month) => {
             const delta = month.efficiencyDeltaL100;
             const deltaPct = month.efficiencyDeltaPct;
             const isImproved = delta !== null && delta < -0.02;
@@ -316,7 +540,7 @@ export function HistoryPage({
                         {month.label}
                       </h2>
                       <span className="text-[11px] text-secondary font-medium">
-                        ({month.refuelCount})
+                        ({month.items.length})
                       </span>
                     </div>
 
@@ -350,26 +574,32 @@ export function HistoryPage({
                   {/* Pro Stats Grid */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)]">
                     <div className="p-3">
-                      <div className="text-[11px] text-muted font-medium">Σύνολο μήνα</div>
+                      <div className="text-[11px] text-muted font-medium">Έξοδα μήνα</div>
                       <div className="text-base font-bold text-primary mt-0.5">
-                        {formatCurrency(month.totalCost)}
+                        {formatCurrency(month.totalExpenses)}
                       </div>
-                      <div className="text-[11px] text-secondary mt-0.5">
-                        {formatLiters(month.totalLiters)}
+                      <div className="text-[11px] text-secondary mt-0.5 flex items-center gap-1.5 flex-wrap">
+                        {month.totalIncome > 0 ? (
+                          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                            +{formatCurrency(month.totalIncome)} έσοδα
+                          </span>
+                        ) : month.totalLiters > 0 ? (
+                          <span>{formatLiters(month.totalLiters)}</span>
+                        ) : (
+                          <span>—</span>
+                        )}
                       </div>
                     </div>
 
                     <div className="p-3 border-l border-subtle sm:border-l-0">
                       <div className="text-[11px] text-muted font-medium">Απόσταση</div>
                       <div className="text-base font-bold text-primary mt-0.5">
-                        {month.totalDistanceKm > 0
-                          ? formatKm(month.totalDistanceKm)
-                          : '—'}
+                        {month.totalDistanceKm > 0 ? formatKm(month.totalDistanceKm) : '—'}
                       </div>
                       <div className="text-[11px] text-secondary mt-0.5">
                         {month.distancePerDay !== null
                           ? `${formatNumber(month.distancePerDay, 1)} χλμ/ημέρα`
-                          : 'Χρειάζεται προηγ. μέτρηση'}
+                          : 'Χωρίς απόσταση'}
                       </div>
                     </div>
 
@@ -395,8 +625,8 @@ export function HistoryPage({
                           : '—'}
                       </div>
                       <div className="text-[11px] text-secondary mt-0.5">
-                        {month.totalDistanceKm > 0
-                          ? `${formatNumber(month.totalCost / month.totalDistanceKm, 3)} €/χλμ`
+                        {month.totalDistanceKm > 0 && month.totalExpenses > 0
+                          ? `${formatNumber(month.totalExpenses / month.totalDistanceKm, 3)} €/χλμ`
                           : 'Κόστος/χλμ: —'}
                       </div>
                     </div>
@@ -411,44 +641,180 @@ export function HistoryPage({
                     className="absolute left-5 sm:left-6 top-2 bottom-2 w-0.5 road-line-track"
                   />
 
-                  {month.entries.map((entry) => {
-                    const fuelName = catalogById.get(entry.fuelTypeId)?.name ?? 'Καύσιμο';
-                    const stationName = entry.stationId
-                      ? catalogById.get(entry.stationId)?.name
+                  {month.items.map((item) => {
+                    if (item.kind === 'fuel') {
+                      const entry = item.log;
+                      const fuelName = catalogById.get(entry.fuelTypeId)?.name ?? 'Καύσιμο';
+                      const stationName = entry.stationId
+                        ? catalogById.get(entry.stationId)?.name
+                        : undefined;
+                      const paymentName = entry.paymentMethodId
+                        ? catalogById.get(entry.paymentMethodId)?.name
+                        : undefined;
+                      const dateParts = formatWeekdayDay(entry.dateTime);
+
+                      return (
+                        <div key={entry.id} className="relative">
+                          <div
+                            aria-hidden="true"
+                            className="absolute -left-[46px] sm:-left-[50px] top-3.5 w-9 h-9 rounded-full bg-[#F57C00] text-white flex items-center justify-center shadow-sm ring-4 ring-[var(--surface-canvas)]"
+                          >
+                            <Fuel className="w-[18px] h-[18px]" />
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => openEditRefuel(entry)}
+                            className="w-full text-left bg-card hover:bg-elevated rounded-2xl border border-subtle p-3.5 transition-all active:scale-[0.99] group"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center flex-wrap gap-1.5">
+                                  <span className="font-bold text-[15px] text-primary">
+                                    Ανεφοδιασμός
+                                  </span>
+                                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#F57C00]/12 text-[#d96c00] dark:text-[#ffb74d]">
+                                    {fuelName}
+                                  </span>
+                                  {!entry.isFullTank && (
+                                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-500/15 text-secondary">
+                                      Μερικό
+                                    </span>
+                                  )}
+                                  {entry.syncStatus === 'pending' && !entry.isDemo && (
+                                    <span
+                                      title="Αναμένει συγχρονισμό"
+                                      className="text-amber-600 dark:text-amber-400"
+                                    >
+                                      <CloudUpload className="w-3.5 h-3.5" />
+                                    </span>
+                                  )}
+                                </div>
+
+                                <div className="text-xs text-secondary mt-1 flex items-center flex-wrap gap-x-2.5 gap-y-0.5">
+                                  <span className="font-medium">
+                                    {dateParts.weekday} {dateParts.day} {dateParts.monthShort},{' '}
+                                    {formatTime(entry.dateTime)}
+                                  </span>
+                                  {stationName && (
+                                    <span className="inline-flex items-center gap-1">
+                                      <MapPin className="w-3 h-3 text-muted" />
+                                      {stationName}
+                                    </span>
+                                  )}
+                                  {paymentName && (
+                                    <span className="text-muted">• {paymentName}</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="text-right shrink-0">
+                                <div className="text-base font-bold text-primary">
+                                  {formatCurrency(entry.totalCost)}
+                                </div>
+                                <div className="text-[11px] text-secondary font-medium">
+                                  {formatLiters(entry.liters)} ×{' '}
+                                  {formatPricePerLiter(entry.pricePerLiter)}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="mt-2.5 pt-2.5 border-t border-subtle flex items-center flex-wrap gap-x-4 gap-y-1 text-xs">
+                              <span className="inline-flex items-center gap-1 text-secondary font-medium">
+                                <Gauge className="w-3.5 h-3.5 text-muted" />
+                                {formatKm(entry.odometerKm)}
+                                {entry.computedDistanceKm !== null && (
+                                  <span className="text-muted">
+                                    (+{formatNumber(entry.computedDistanceKm, 0)})
+                                  </span>
+                                )}
+                              </span>
+
+                              {entry.computedConsumptionL100 !== null && (
+                                <span className="inline-flex items-center gap-1 font-bold text-[#006978] dark:text-[#4dd0e1]">
+                                  <Droplets className="w-3.5 h-3.5" />
+                                  {formatConsumption(entry.computedConsumptionL100)}
+                                </span>
+                              )}
+
+                              {entry.costPerKm !== null && (
+                                <span className="text-muted">
+                                  {formatNumber(entry.costPerKm, 3)} €/χλμ
+                                </span>
+                              )}
+                            </div>
+
+                            {entry.notes && (
+                              <p className="mt-2 text-xs text-muted italic truncate">
+                                «{entry.notes}»
+                              </p>
+                            )}
+                          </button>
+                        </div>
+                      );
+                    }
+
+                    // Generic Entry card (expense, service, income, trip, odometer)
+                    const entry = item.entry;
+                    if (!isActiveEntryFormType(entry.type)) return null;
+                    const meta = ENTRY_VISUAL_META[entry.type];
+                    const Icon = meta.icon;
+                    const dateParts = formatWeekdayDay(entry.dateTime);
+                    const categoryName = entry.categoryId
+                      ? catalogById.get(entry.categoryId)?.name
+                      : undefined;
+                    const vendorName = entry.vendorId
+                      ? catalogById.get(entry.vendorId)?.name
                       : undefined;
                     const paymentName = entry.paymentMethodId
                       ? catalogById.get(entry.paymentMethodId)?.name
                       : undefined;
-                    const dateParts = formatWeekdayDay(entry.dateTime);
+                    const md = entry.metadata ?? {};
+                    const place = typeof md.place === 'string' ? md.place : undefined;
+                    const workshopName =
+                      typeof md.workshopName === 'string' ? md.workshopName : undefined;
+                    const parts = typeof md.parts === 'string' ? md.parts : undefined;
+                    const source = typeof md.source === 'string' ? md.source : undefined;
+                    const origin = typeof md.origin === 'string' ? md.origin : undefined;
+                    const destination =
+                      typeof md.destination === 'string' ? md.destination : undefined;
+                    const distanceKm =
+                      typeof md.distanceKm === 'number' ? md.distanceKm : undefined;
+                    const startOdo =
+                      typeof md.startOdometerKm === 'number' ? md.startOdometerKm : undefined;
+                    const purposeLabel =
+                      entry.type === 'trip' ? getTripPurposeLabel(md.purpose) : undefined;
 
                     return (
                       <div key={entry.id} className="relative">
-                        {/* Icon node on road line */}
                         <div
                           aria-hidden="true"
-                          className="absolute -left-[46px] sm:-left-[50px] top-3.5 w-9 h-9 rounded-full bg-[#F57C00] text-white flex items-center justify-center shadow-sm ring-4 ring-[var(--surface-canvas)]"
+                          style={{ backgroundColor: meta.color }}
+                          className="absolute -left-[46px] sm:-left-[50px] top-3.5 w-9 h-9 rounded-full text-white flex items-center justify-center shadow-sm ring-4 ring-[var(--surface-canvas)]"
                         >
-                          <Fuel className="w-[18px] h-[18px]" />
+                          <Icon className="w-[18px] h-[18px]" />
                         </div>
 
                         <button
                           type="button"
-                          onClick={() => openEditRefuel(entry)}
-                          className="w-full text-left bg-card hover:bg-elevated rounded-2xl border border-subtle p-3.5 transition-all active:scale-[0.99] group"
+                          onClick={() => openEditEntry(entry)}
+                          className="w-full text-left bg-card hover:bg-elevated rounded-2xl border border-subtle p-3.5 transition-all active:scale-[0.99]"
                         >
                           <div className="flex items-start justify-between gap-3">
-                            {/* Left details */}
                             <div className="min-w-0 flex-1">
                               <div className="flex items-center flex-wrap gap-1.5">
                                 <span className="font-bold text-[15px] text-primary">
-                                  Ανεφοδιασμός
+                                  {meta.label}
                                 </span>
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#F57C00]/12 text-[#d96c00] dark:text-[#ffb74d]">
-                                  {fuelName}
-                                </span>
-                                {!entry.isFullTank && (
-                                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-500/15 text-secondary">
-                                    Μερικό
+                                {(categoryName || purposeLabel) && (
+                                  <span
+                                    className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                                    style={{
+                                      backgroundColor: `${meta.color}1F`,
+                                      color: meta.color,
+                                    }}
+                                  >
+                                    {categoryName ?? purposeLabel}
                                   </span>
                                 )}
                                 {entry.syncStatus === 'pending' && !entry.isDemo && (
@@ -461,15 +827,28 @@ export function HistoryPage({
                                 )}
                               </div>
 
+                              {/* Trip route line */}
+                              {entry.type === 'trip' && (origin || destination) && (
+                                <div className="mt-1 text-xs font-semibold text-primary flex items-center gap-1.5 flex-wrap">
+                                  <span>{origin || 'Αφετηρία'}</span>
+                                  <ArrowRight className="w-3.5 h-3.5 text-[#1E88E5] shrink-0" />
+                                  <span>{destination || 'Προορισμός'}</span>
+                                </div>
+                              )}
+
                               <div className="text-xs text-secondary mt-1 flex items-center flex-wrap gap-x-2.5 gap-y-0.5">
                                 <span className="font-medium">
                                   {dateParts.weekday} {dateParts.day} {dateParts.monthShort},{' '}
                                   {formatTime(entry.dateTime)}
                                 </span>
-                                {stationName && (
+                                {(place || workshopName || vendorName || source) && (
                                   <span className="inline-flex items-center gap-1">
-                                    <MapPin className="w-3 h-3 text-muted" />
-                                    {stationName}
+                                    {entry.type === 'expense' ? (
+                                      <MapPin className="w-3 h-3 text-muted" />
+                                    ) : (
+                                      <Building2 className="w-3 h-3 text-muted" />
+                                    )}
+                                    {workshopName || place || source || vendorName}
                                   </span>
                                 )}
                                 {paymentName && (
@@ -478,42 +857,50 @@ export function HistoryPage({
                               </div>
                             </div>
 
-                            {/* Right amount */}
+                            {/* Right primary value */}
                             <div className="text-right shrink-0">
-                              <div className="text-base font-bold text-primary">
-                                {formatCurrency(entry.totalCost)}
-                              </div>
-                              <div className="text-[11px] text-secondary font-medium">
-                                {formatLiters(entry.liters)} × {formatPricePerLiter(entry.pricePerLiter)}
-                              </div>
+                              {entry.type === 'income' && entry.amount !== undefined && (
+                                <div className="text-base font-bold text-emerald-700 dark:text-emerald-300">
+                                  +{formatCurrency(entry.amount)}
+                                </div>
+                              )}
+                              {(entry.type === 'expense' || entry.type === 'service') &&
+                                entry.amount !== undefined && (
+                                  <div className="text-base font-bold text-primary">
+                                    {formatCurrency(entry.amount)}
+                                  </div>
+                                )}
+                              {entry.type === 'trip' && distanceKm !== undefined && (
+                                <div className="text-base font-bold text-[#1E88E5] dark:text-[#64b5f6]">
+                                  {formatKm(distanceKm)}
+                                </div>
+                              )}
+                              {entry.type === 'odometer' && entry.odometerKm !== undefined && (
+                                <div className="text-base font-bold text-primary">
+                                  {formatKm(entry.odometerKm)}
+                                </div>
+                              )}
                             </div>
                           </div>
 
-                          {/* Bottom metrics row */}
-                          <div className="mt-2.5 pt-2.5 border-t border-subtle flex items-center flex-wrap gap-x-4 gap-y-1 text-xs">
-                            <span className="inline-flex items-center gap-1 text-secondary font-medium">
-                              <Gauge className="w-3.5 h-3.5 text-muted" />
-                              {formatKm(entry.odometerKm)}
-                              {entry.computedDistanceKm !== null && (
-                                <span className="text-muted">
-                                  (+{formatNumber(entry.computedDistanceKm, 0)})
+                          {/* Bottom details strip */}
+                          {(entry.odometerKm !== undefined || parts) && entry.type !== 'odometer' && (
+                            <div className="mt-2.5 pt-2.5 border-t border-subtle flex items-center flex-wrap gap-x-4 gap-y-1 text-xs">
+                              {entry.odometerKm !== undefined && (
+                                <span className="inline-flex items-center gap-1 text-secondary font-medium">
+                                  <Gauge className="w-3.5 h-3.5 text-muted" />
+                                  {startOdo !== undefined && entry.type === 'trip'
+                                    ? `${formatNumber(startOdo, 0)} → ${formatKm(entry.odometerKm)}`
+                                    : formatKm(entry.odometerKm)}
                                 </span>
                               )}
-                            </span>
-
-                            {entry.computedConsumptionL100 !== null && (
-                              <span className="inline-flex items-center gap-1 font-bold text-[#006978] dark:text-[#4dd0e1]">
-                                <Droplets className="w-3.5 h-3.5" />
-                                {formatConsumption(entry.computedConsumptionL100)}
-                              </span>
-                            )}
-
-                            {entry.costPerKm !== null && (
-                              <span className="text-muted">
-                                {formatNumber(entry.costPerKm, 3)} €/χλμ
-                              </span>
-                            )}
-                          </div>
+                              {parts && (
+                                <span className="text-muted truncate max-w-full">
+                                  {parts}
+                                </span>
+                              )}
+                            </div>
+                          )}
 
                           {entry.notes && (
                             <p className="mt-2 text-xs text-muted italic truncate">

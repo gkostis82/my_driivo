@@ -45,18 +45,39 @@ export function RefuelFormSheet({
   const { refuelSheetOpen, editingFuelLog, closeRefuelSheet, showToast, setIsSyncing } =
     useAppStore();
 
-  const fuelTypes = useMemo(
-    () => catalogs.filter((c) => c.kind === 'fuel_type' && c.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
-    [catalogs]
-  );
-  const stations = useMemo(
-    () => catalogs.filter((c) => c.kind === 'station' && c.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
-    [catalogs]
-  );
-  const paymentMethods = useMemo(
-    () => catalogs.filter((c) => c.kind === 'payment_method' && c.isActive).sort((a, b) => a.sortOrder - b.sortOrder),
-    [catalogs]
-  );
+  const fuelTypes = useMemo(() => {
+    const active = catalogs
+      .filter((c) => c.kind === 'fuel_type' && c.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    if (editingFuelLog?.fuelTypeId && !active.some((c) => c.id === editingFuelLog.fuelTypeId)) {
+      const legacy = catalogs.find((c) => c.id === editingFuelLog.fuelTypeId);
+      if (legacy) return [...active, legacy];
+    }
+    return active;
+  }, [catalogs, editingFuelLog]);
+  const stations = useMemo(() => {
+    const active = catalogs
+      .filter((c) => c.kind === 'station' && c.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    if (editingFuelLog?.stationId && !active.some((c) => c.id === editingFuelLog.stationId)) {
+      const legacy = catalogs.find((c) => c.id === editingFuelLog.stationId);
+      if (legacy) return [...active, legacy];
+    }
+    return active;
+  }, [catalogs, editingFuelLog]);
+  const paymentMethods = useMemo(() => {
+    const active = catalogs
+      .filter((c) => c.kind === 'payment_method' && c.isActive)
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    if (
+      editingFuelLog?.paymentMethodId &&
+      !active.some((c) => c.id === editingFuelLog.paymentMethodId)
+    ) {
+      const legacy = catalogs.find((c) => c.id === editingFuelLog.paymentMethodId);
+      if (legacy) return [...active, legacy];
+    }
+    return active;
+  }, [catalogs, editingFuelLog]);
 
   const [vehicleId, setVehicleId] = useState('');
   const [dateTime, setDateTime] = useState('');
@@ -104,10 +125,16 @@ export function RefuelFormSheet({
         .filter((l) => l.vehicleId === targetVehicleId && !l.deletedAt)
         .sort((a, b) => b.dateTime.localeCompare(a.dateTime))[0];
 
+      const targetVehicleObj = vehicles.find((v) => v.id === targetVehicleId);
+      const preferredFuel =
+        lastForVehicle?.fuelTypeId ??
+        targetVehicleObj?.fuelTypeIds.find((fid) => fuelTypes.some((ft) => ft.id === fid)) ??
+        fuelTypes[0]?.id ??
+        '';
       setVehicleId(targetVehicleId);
       setDateTime(toLocalDateTimeInput());
       setOdometerKm('');
-      setFuelTypeId(lastForVehicle?.fuelTypeId ?? fuelTypes[0]?.id ?? '');
+      setFuelTypeId(preferredFuel);
       setTriad({
         pricePerLiter: lastForVehicle ? String(lastForVehicle.pricePerLiter) : '',
         totalCost: '',

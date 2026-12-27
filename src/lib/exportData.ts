@@ -1,5 +1,6 @@
 import { getAllActiveSnapshot } from '../db/operations';
-import type { CatalogItem, FuelLog, Vehicle } from '../types/models';
+import type { CatalogItem, FuelLog, GenericEntry, Vehicle } from '../types/models';
+import { ENTRY_VISUAL_META, isActiveEntryFormType } from './entryMeta';
 import { csvEscape } from './format';
 
 function triggerDownload(filename: string, content: string, mimeType: string) {
@@ -22,7 +23,7 @@ export async function exportBackupJson(): Promise<void> {
   const snapshot = await getAllActiveSnapshot();
   const payload = {
     app: 'my_driivo',
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     ...snapshot,
   };
@@ -82,4 +83,64 @@ export function exportFuelLogsCsv(
   // Add UTF-8 BOM so Excel opens Greek text correctly
   const csv = '\uFEFF' + [headers.map(csvEscape).join(';'), ...rows].join('\r\n');
   triggerDownload(`my_driivo_refuels_${dateStamp()}.csv`, csv, 'text/csv;charset=utf-8');
+}
+
+export function exportEntriesCsv(
+  entries: GenericEntry[],
+  vehicles: Vehicle[],
+  catalogs: CatalogItem[]
+): void {
+  const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
+  const catalogById = new Map(catalogs.map((c) => [c.id, c.name]));
+
+  const headers = [
+    'Ημερομηνία/Ώρα',
+    'Τύπος Καταχώρησης',
+    'Όχημα',
+    'Κατηγορία',
+    'Ποσό (€)',
+    'Χιλιομετρητής (km)',
+    'Τόπος / Συνεργείο',
+    'Αφετηρία',
+    'Προορισμός',
+    'Απόσταση (km)',
+    'Μέθοδος Πληρωμής',
+    'Οδηγός',
+    'Σημειώσεις',
+  ];
+
+  const rows = [...entries]
+    .filter((e) => !e.deletedAt)
+    .sort((a, b) => b.dateTime.localeCompare(a.dateTime))
+    .map((e) => {
+      const v = vehicleById.get(e.vehicleId);
+      const md = e.metadata ?? {};
+      const typeLabel = isActiveEntryFormType(e.type) ? ENTRY_VISUAL_META[e.type].label : e.type;
+      const place =
+        (typeof md.workshopName === 'string' && md.workshopName) ||
+        (typeof md.place === 'string' && md.place) ||
+        (typeof md.source === 'string' && md.source) ||
+        (e.vendorId ? catalogById.get(e.vendorId) ?? e.vendorId : '');
+
+      return [
+        e.dateTime,
+        typeLabel,
+        v ? `${v.name} (${v.brand} ${v.model})` : e.vehicleId,
+        e.categoryId ? catalogById.get(e.categoryId) ?? e.categoryId : '',
+        e.amount !== undefined ? e.amount.toFixed(2) : '',
+        e.odometerKm ?? '',
+        place,
+        typeof md.origin === 'string' ? md.origin : '',
+        typeof md.destination === 'string' ? md.destination : '',
+        typeof md.distanceKm === 'number' ? md.distanceKm : '',
+        e.paymentMethodId ? catalogById.get(e.paymentMethodId) ?? e.paymentMethodId : '',
+        e.driver ?? '',
+        e.notes ?? '',
+      ]
+        .map(csvEscape)
+        .join(';');
+    });
+
+  const csv = '\uFEFF' + [headers.map(csvEscape).join(';'), ...rows].join('\r\n');
+  triggerDownload(`my_driivo_entries_${dateStamp()}.csv`, csv, 'text/csv;charset=utf-8');
 }

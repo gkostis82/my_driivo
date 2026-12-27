@@ -145,7 +145,7 @@ export function TopBar({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Αναζήτηση βενζινάδικου, καυσίμου, σημειώσεων..."
+              placeholder="Αναζήτηση καυσίμου, δαπάνης, συνεργείου, διαδρομής..."
               className="flex-1 bg-white/15 placeholder:text-white/65 text-white rounded-xl px-3.5 py-2 text-sm outline-none focus:bg-white/22 transition-colors"
             />
             <button

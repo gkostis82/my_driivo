@@ -15,7 +15,15 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable.png', 'favicon.svg'],
+      includeAssets: [
+        'favicon.ico',
+        'favicon-32x32.png',
+        'favicon-16x16.png',
+        'icons/icon-192.png',
+        'icons/icon-512.png',
+        'icons/icon-maskable.png',
+        'icons/apple-touch-icon.png',
+      ],
       manifest: {
         name: 'my_driivo — Διαχείριση Οχημάτων',
         short_name: 'my_driivo',
@@ -30,17 +38,19 @@ export default defineConfig({
         categories: ['utilities', 'lifestyle', 'finance'],
         icons: [
           {
-            src: 'icons/icon-192.png',
+            src: `${base}icons/icon-192.png`,
             sizes: '192x192',
             type: 'image/png',
+            purpose: 'any',
           },
           {
-            src: 'icons/icon-512.png',
+            src: `${base}icons/icon-512.png`,
             sizes: '512x512',
             type: 'image/png',
+            purpose: 'any',
           },
           {
-            src: 'icons/icon-maskable.png',
+            src: `${base}icons/icon-maskable.png`,
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { HashRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { differenceInCalendarDays, parseISO } from 'date-fns';
 import { AlertTriangle, RefreshCw, WifiOff } from 'lucide-react';
 import { db, DEFAULT_SETTINGS } from './db/database';
 import { ensureDatabaseSeeded, getDemoDataSummary } from './db/seed';
+import { countOverdueReminders } from './lib/reminderMath';
 import { runSyncNow, triggerBackgroundSync } from './sync/syncEngine';
 import { applyThemeToDocument, useAppStore } from './store/useAppStore';
 import { TopBar } from './components/TopBar';
@@ -16,13 +16,14 @@ import { ImportSheet } from './components/ImportSheet';
 import { DemoCleanupModal } from './components/DemoCleanupModal';
 import { RefuelFormSheet } from './components/RefuelFormSheet';
 import { EntryFormSheet } from './components/EntryFormSheet';
+import { ReminderFormSheet } from './components/ReminderFormSheet';
 import { SyncSettingsSheet } from './components/SyncSettingsSheet';
 import { Toast } from './components/Toast';
 import { HistoryPage } from './pages/HistoryPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { RemindersPage } from './pages/RemindersPage';
 import { VehiclesPage } from './pages/VehiclesPage';
 import { CatalogsPage } from './pages/CatalogsPage';
-import { PlaceholderPage } from './pages/PlaceholderPage';
 import { MorePage } from './pages/MorePage';
 
 const INIT_SAFETY_TIMEOUT_MS = 6_000;
@@ -196,15 +197,10 @@ function AppLayout() {
     [allReminders, activeVehicle]
   );
 
-  const overdueReminderCount = useMemo(() => {
-    const odo = activeVehicle?.currentOdometerKm ?? 0;
-    return vehicleReminders.filter((r) => {
-      if (r.isCompleted) return false;
-      if (r.dueOdometerKm !== undefined && odo > r.dueOdometerKm) return true;
-      if (r.dueDate && differenceInCalendarDays(parseISO(r.dueDate), new Date()) < 0) return true;
-      return false;
-    }).length;
-  }, [vehicleReminders, activeVehicle]);
+  const overdueReminderCount = useMemo(
+    () => countOverdueReminders(vehicleReminders, activeVehicle?.currentOdometerKm ?? 0),
+    [vehicleReminders, activeVehicle]
+  );
 
   const demoSummary = useMemo(
     () => getDemoDataSummary(allVehicles, allFuelLogs, allEntries, allReminders),
@@ -317,7 +313,16 @@ function AppLayout() {
               />
             }
           />
-          <Route path="/reminders" element={<PlaceholderPage variant="reminders" />} />
+          <Route
+            path="/reminders"
+            element={
+              <RemindersPage
+                activeVehicle={activeVehicle}
+                reminders={vehicleReminders}
+                autoSyncEnabled={autoSyncEnabled}
+              />
+            }
+          />
           <Route
             path="/more"
             element={
@@ -405,6 +410,11 @@ function AppLayout() {
         fuelLogs={allFuelLogs}
         entries={allEntries}
         catalogs={catalogs}
+        autoSyncEnabled={autoSyncEnabled}
+      />
+      <ReminderFormSheet
+        vehicles={activeVehicles}
+        activeVehicle={activeVehicle}
         autoSyncEnabled={autoSyncEnabled}
       />
       <Toast />

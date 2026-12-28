@@ -1,5 +1,11 @@
 import { create } from 'zustand';
-import type { FuelLog, GenericEntry, ThemeMode } from '../types/models';
+import type {
+  FuelLog,
+  GenericEntry,
+  Reminder,
+  ReminderTemplateKey,
+  ThemeMode,
+} from '../types/models';
 import type { ActiveEntryFormType } from '../lib/entryMeta';
 
 export interface ToastMessage {
@@ -24,6 +30,9 @@ interface AppUIState {
   editingFuelLog: FuelLog | null;
   entrySheetType: ActiveEntryFormType | null;
   editingEntry: GenericEntry | null;
+  reminderSheetOpen: boolean;
+  editingReminder: Reminder | null;
+  reminderInitialTemplate: ReminderTemplateKey | null;
   isSyncing: boolean;
   isOnline: boolean;
   toast: ToastMessage | null;
@@ -44,6 +53,9 @@ interface AppUIState {
   openNewEntry: (type: ActiveEntryFormType) => void;
   openEditEntry: (entry: GenericEntry) => void;
   closeEntrySheet: () => void;
+  openNewReminder: (templateKey?: ReminderTemplateKey | null) => void;
+  openEditReminder: (reminder: Reminder) => void;
+  closeReminderSheet: () => void;
   setIsSyncing: (val: boolean) => void;
   setIsOnline: (val: boolean) => void;
   showToast: (text: string, tone?: ToastMessage['tone']) => void;
@@ -105,6 +117,9 @@ export const useAppStore = create<AppUIState>((set) => ({
   editingFuelLog: null,
   entrySheetType: null,
   editingEntry: null,
+  reminderSheetOpen: false,
+  editingReminder: null,
+  reminderInitialTemplate: null,
   isSyncing: false,
   isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   toast: null,
@@ -137,6 +152,26 @@ export const useAppStore = create<AppUIState>((set) => ({
     }
   },
   closeEntrySheet: () => set({ entrySheetType: null, editingEntry: null }),
+  openNewReminder: (templateKey = null) =>
+    set({
+      quickAddOpen: false,
+      reminderSheetOpen: true,
+      editingReminder: null,
+      reminderInitialTemplate: templateKey ?? null,
+    }),
+  openEditReminder: (editingReminder) =>
+    set({
+      quickAddOpen: false,
+      reminderSheetOpen: true,
+      editingReminder,
+      reminderInitialTemplate: null,
+    }),
+  closeReminderSheet: () =>
+    set({
+      reminderSheetOpen: false,
+      editingReminder: null,
+      reminderInitialTemplate: null,
+    }),
   setIsSyncing: (isSyncing) => set({ isSyncing }),
   setIsOnline: (isOnline) => set({ isOnline }),
   showToast: (text, tone = 'success') => {

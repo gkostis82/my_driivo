@@ -19,18 +19,28 @@ const OPTIONS: QuickOption[] = [
   { ...ENTRY_VISUAL_META.trip, enabled: true },
   { ...ENTRY_VISUAL_META.odometer, label: 'Καταγραφή χιλιομετρητή', enabled: true },
   { ...EXTRA_QUICK_META.checklist, enabled: false },
-  { ...EXTRA_QUICK_META.reminder, enabled: false },
+  { ...EXTRA_QUICK_META.reminder, enabled: true },
 ];
 
 export function QuickAddMenu() {
-  const { quickAddOpen, setQuickAddOpen, openNewRefuel, openNewEntry, showToast } =
-    useAppStore();
+  const {
+    quickAddOpen,
+    setQuickAddOpen,
+    openNewRefuel,
+    openNewEntry,
+    openNewReminder,
+    showToast,
+  } = useAppStore();
 
   if (!quickAddOpen) return null;
 
   const handleSelect = (opt: QuickOption) => {
     if (opt.key === 'refuel') {
       openNewRefuel();
+      return;
+    }
+    if (opt.key === 'reminder') {
+      openNewReminder();
       return;
     }
     if (

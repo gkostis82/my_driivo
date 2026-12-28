@@ -16,7 +16,8 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react';
-import { differenceInCalendarDays, parseISO } from 'date-fns';
+import { useNavigate } from 'react-router-dom';
+import { sortActiveReminders } from '../lib/reminderMath';
 import type {
   CatalogItem,
   EnrichedFuelLog,
@@ -98,6 +99,7 @@ export function HistoryPage({
   reminders,
   catalogs,
 }: HistoryPageProps) {
+  const navigate = useNavigate();
   const {
     searchQuery,
     openEditRefuel,
@@ -288,8 +290,8 @@ export function HistoryPage({
   );
 
   const activeReminders = useMemo(
-    () => reminders.filter((r) => !r.deletedAt && !r.isCompleted),
-    [reminders]
+    () => sortActiveReminders(reminders, activeVehicle?.currentOdometerKm ?? 0),
+    [reminders, activeVehicle]
   );
 
   const handleClearDemo = () => {
@@ -355,21 +357,15 @@ export function HistoryPage({
               </article>
             )}
 
-            {activeReminders.map((rem) => {
-              const currentOdo = activeVehicle?.currentOdometerKm ?? 0;
-              const kmRemaining =
-                rem.dueOdometerKm !== undefined ? rem.dueOdometerKm - currentOdo : null;
-              const daysRemaining = rem.dueDate
-                ? differenceInCalendarDays(parseISO(rem.dueDate), new Date())
-                : null;
-              const isOverdue =
-                (kmRemaining !== null && kmRemaining < 0) ||
-                (daysRemaining !== null && daysRemaining < 0);
+            {activeReminders.map((ev) => {
+              const { reminder: rem, kmRemaining, daysRemaining, isOverdue } = ev;
 
               return (
-                <article
+                <button
                   key={rem.id}
-                  className={`snap-start shrink-0 w-[252px] bg-card rounded-2xl p-3.5 border flex flex-col justify-between gap-2 ${
+                  type="button"
+                  onClick={() => navigate('/reminders')}
+                  className={`snap-start shrink-0 w-[252px] text-left bg-card hover:bg-elevated rounded-2xl p-3.5 border flex flex-col justify-between gap-2 transition-colors ${
                     isOverdue ? 'border-red-500/50 bg-red-500/[0.04]' : 'border-subtle'
                   }`}
                 >
@@ -389,34 +385,28 @@ export function HistoryPage({
                     </div>
                     <div className="min-w-0">
                       <div className="text-[11px] font-medium text-muted uppercase tracking-wide">
-                        Υπενθύμιση
+                        {isOverdue ? 'Εκπρόθεσμη υπενθύμιση' : 'Υπενθύμιση'}
                       </div>
                       <div className="text-sm font-bold text-primary truncate">{rem.title}</div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    {kmRemaining !== null ? (
-                      <span
-                        className={`font-semibold ${
-                          isOverdue ? 'text-red-600 dark:text-red-400' : 'text-secondary'
-                        }`}
-                      >
-                        {kmRemaining < 0
-                          ? `Καθυστέρηση ${formatKm(Math.abs(kmRemaining))}`
-                          : `Σε ${formatKm(kmRemaining)}`}
+                  <div className="flex items-center justify-between text-xs gap-2 w-full">
+                    {ev.isKmOverdue && kmRemaining !== null ? (
+                      <span className="font-semibold text-red-600 dark:text-red-400">
+                        Καθυστέρηση {formatKm(Math.abs(kmRemaining))}
+                      </span>
+                    ) : ev.isDateOverdue && daysRemaining !== null ? (
+                      <span className="font-semibold text-red-600 dark:text-red-400">
+                        Καθυστέρηση {Math.abs(daysRemaining)} ημ.
+                      </span>
+                    ) : kmRemaining !== null ? (
+                      <span className="font-semibold text-secondary">
+                        {kmRemaining === 0 ? 'Στον στόχο τώρα' : `Σε ${formatKm(kmRemaining)}`}
                       </span>
                     ) : daysRemaining !== null ? (
-                      <span
-                        className={`font-semibold ${
-                          isOverdue ? 'text-red-600 dark:text-red-400' : 'text-secondary'
-                        }`}
-                      >
-                        {daysRemaining < 0
-                          ? `Καθυστέρηση ${Math.abs(daysRemaining)} ημ.`
-                          : daysRemaining === 0
-                            ? 'Σήμερα'
-                            : `Σε ${daysRemaining} ημέρες`}
+                      <span className="font-semibold text-secondary">
+                        {daysRemaining === 0 ? 'Σήμερα' : `Σε ${daysRemaining} ημέρες`}
                       </span>
                     ) : (
                       <span className="text-muted">Χωρίς στόχο</span>
@@ -427,7 +417,7 @@ export function HistoryPage({
                       </span>
                     )}
                   </div>
-                </article>
+                </button>
               );
             })}
           </div>

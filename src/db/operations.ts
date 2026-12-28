@@ -6,12 +6,14 @@ import type {
   FuelLog,
   GenericEntry,
   Reminder,
+  ReminderTemplateKey,
   SyncConfig,
   SyncQueueItem,
   SyncTable,
   ThemeMode,
   Vehicle,
 } from '../types/models';
+import { computeCompletedReminderState } from '../lib/reminderMath';
 import { db, DEFAULT_SETTINGS } from './database';
 
 export function createId(prefix: string): string {
@@ -225,6 +227,137 @@ export async function deleteGenericEntry(id: string): Promise<void> {
     await db.entries.put(deleted);
     await enqueue('entries', deleted.id, 'delete', deleted);
     await recalculateVehicleOdometer(existing.vehicleId);
+  });
+}
+
+// ============================================================
+// Reminders CRUD, Complete (with Repeat Rescheduling) & Soft-Delete
+// ============================================================
+
+export interface SaveReminderInput {
+  id?: string;
+  vehicleId: string;
+  title: string;
+  templateKey?: ReminderTemplateKey;
+  dueOdometerKm?: number;
+  dueDate?: string;
+  repeatEveryKm?: number;
+  repeatEveryMonths?: number;
+  notes?: string;
+}
+
+export async function saveReminder(input: SaveReminderInput): Promise<Reminder> {
+  const now = new Date().toISOString();
+  const existing = input.id ? await db.reminders.get(input.id) : undefined;
+  const id = input.id ?? createId('rem');
+
+  const record: Reminder = {
+    id,
+    vehicleId: input.vehicleId,
+    title: input.title.trim(),
+    templateKey: input.templateKey || undefined,
+    dueOdometerKm:
+      typeof input.dueOdometerKm === 'number' &&
+      Number.isFinite(input.dueOdometerKm) &&
+      input.dueOdometerKm > 0
+        ? Math.round(input.dueOdometerKm)
+        : undefined,
+    dueDate: input.dueDate?.trim() || undefined,
+    repeatEveryKm:
+      typeof input.repeatEveryKm === 'number' &&
+      Number.isFinite(input.repeatEveryKm) &&
+      input.repeatEveryKm > 0
+        ? Math.round(input.repeatEveryKm)
+        : undefined,
+    repeatEveryMonths:
+      typeof input.repeatEveryMonths === 'number' &&
+      Number.isFinite(input.repeatEveryMonths) &&
+      input.repeatEveryMonths > 0
+        ? Math.round(input.repeatEveryMonths)
+        : undefined,
+    isCompleted: existing ? existing.isCompleted : false,
+    completedAt: existing?.completedAt ?? null,
+    notes: input.notes?.trim() || undefined,
+    updatedAt: now,
+    deletedAt: null,
+    syncStatus: 'pending',
+    isDemo: false,
+  };
+
+  await db.transaction('rw', [db.reminders, db.syncQueue], async () => {
+    await db.reminders.put(record);
+    await enqueue('reminders', record.id, 'upsert', record);
+  });
+
+  return record;
+}
+
+export async function completeReminder(
+  id: string,
+  currentOdometerKm?: number
+): Promise<{ reminder: Reminder; rescheduled: boolean } | null> {
+  const existing = await db.reminders.get(id);
+  if (!existing || existing.deletedAt) return null;
+
+  let effectiveOdo =
+    typeof currentOdometerKm === 'number' && Number.isFinite(currentOdometerKm)
+      ? currentOdometerKm
+      : 0;
+
+  if (effectiveOdo <= 0) {
+    const vehicle = await db.vehicles.get(existing.vehicleId);
+    if (vehicle) {
+      effectiveOdo = vehicle.currentOdometerKm;
+    }
+  }
+
+  const { next, rescheduled } = computeCompletedReminderState(existing, effectiveOdo);
+
+  await db.transaction('rw', [db.reminders, db.syncQueue], async () => {
+    await db.reminders.put(next);
+    await enqueue('reminders', next.id, 'upsert', next);
+  });
+
+  return { reminder: next, rescheduled };
+}
+
+export async function reopenReminder(id: string): Promise<Reminder | null> {
+  const existing = await db.reminders.get(id);
+  if (!existing || existing.deletedAt) return null;
+
+  const now = new Date().toISOString();
+  const updated: Reminder = {
+    ...existing,
+    isCompleted: false,
+    completedAt: null,
+    updatedAt: now,
+    syncStatus: 'pending',
+    isDemo: false,
+  };
+
+  await db.transaction('rw', [db.reminders, db.syncQueue], async () => {
+    await db.reminders.put(updated);
+    await enqueue('reminders', updated.id, 'upsert', updated);
+  });
+
+  return updated;
+}
+
+export async function deleteReminder(id: string): Promise<void> {
+  const existing = await db.reminders.get(id);
+  if (!existing) return;
+
+  const now = new Date().toISOString();
+  const deleted: Reminder = {
+    ...existing,
+    deletedAt: now,
+    updatedAt: now,
+    syncStatus: 'pending',
+  };
+
+  await db.transaction('rw', [db.reminders, db.syncQueue], async () => {
+    await db.reminders.put(deleted);
+    await enqueue('reminders', deleted.id, 'delete', deleted);
   });
 }
 

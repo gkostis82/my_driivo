@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import { AlertCircle, ArrowRightLeft } from 'lucide-react';
 import type { FuelLog, GenericEntry, Reminder, Vehicle } from '../types/models';
 import { transferVehicleRecords } from '../db/operations';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from './SheetModal';
 
@@ -28,7 +28,7 @@ export function TransferRecordsSheet({
   autoSyncEnabled,
 }: TransferRecordsSheetProps) {
   const baseId = useId();
-  const { showToast, setIsSyncing } = useAppStore();
+  const { showToast } = useAppStore();
 
   const nonDeletedVehicles = useMemo(
     () => vehicles.filter((v) => !v.deletedAt),
@@ -73,8 +73,7 @@ export function TransferRecordsSheet({
       );
       onClose();
       if (autoSyncEnabled && navigator.onLine) {
-        setIsSyncing(true);
-        runSyncNow().finally(() => setIsSyncing(false));
+        triggerBackgroundSync();
       }
     } catch (err) {
       showToast(

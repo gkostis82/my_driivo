@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import type { FuelLog, GenericEntry, Reminder, Vehicle } from '../types/models';
 import { clearAllDemoData, getDemoDataSummary } from '../db/seed';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from './SheetModal';
 
@@ -35,7 +35,6 @@ export function DemoCleanupModal({
     setDemoCleanupOpen,
     setActiveVehicleId,
     showToast,
-    setIsSyncing,
   } = useAppStore();
 
   const [includeProtected, setIncludeProtected] = useState(false);
@@ -77,8 +76,7 @@ export function DemoCleanupModal({
       setDemoCleanupOpen(false);
 
       if (autoSyncEnabled && navigator.onLine) {
-        setIsSyncing(true);
-        runSyncNow().finally(() => setIsSyncing(false));
+        triggerBackgroundSync();
       }
     } catch (err) {
       showToast(

@@ -17,7 +17,7 @@ import type {
 } from '../types/models';
 import { analyzeImportFile, type ImportAnalysisResult } from '../lib/importData';
 import { bulkImportRecords } from '../db/operations';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { formatDateShort } from '../lib/format';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from './SheetModal';
@@ -41,7 +41,7 @@ export function ImportSheet({
   reminders,
   autoSyncEnabled,
 }: ImportSheetProps) {
-  const { importSheetOpen, setImportSheetOpen, showToast, setIsSyncing } = useAppStore();
+  const { importSheetOpen, setImportSheetOpen, showToast } = useAppStore();
   const baseId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -131,8 +131,7 @@ export function ImportSheet({
       handleClose();
 
       if (autoSyncEnabled && navigator.onLine) {
-        setIsSyncing(true);
-        runSyncNow().finally(() => setIsSyncing(false));
+        triggerBackgroundSync();
       }
     } catch (err) {
       showToast(

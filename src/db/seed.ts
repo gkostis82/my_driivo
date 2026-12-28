@@ -30,7 +30,21 @@ function monthsAgoIso(monthsAgo: number, day: number, hour = 18, minute = 15): s
 }
 
 export function isDemoRecord(rec: { id: string; isDemo?: boolean }): boolean {
-  return Boolean(rec.isDemo) || /_demo_/i.test(rec.id);
+  return Boolean(rec.isDemo) || /demo/i.test(rec.id);
+}
+
+/**
+ * Checks whether a sync queue entry or raw record belongs to demo data
+ * (either `isDemo: true` or an id containing "demo", case-insensitive — including soft-deletes).
+ */
+export function isDemoSyncItem(recordId: string, payload: unknown): boolean {
+  if (/demo/i.test(String(recordId || ''))) return true;
+  if (payload && typeof payload === 'object') {
+    const rec = payload as Record<string, unknown>;
+    if (rec.isDemo === true) return true;
+    if (typeof rec.id === 'string' && /demo/i.test(rec.id)) return true;
+  }
+  return false;
 }
 
 export interface DemoDataSummary {
@@ -501,7 +515,9 @@ export async function clearAllDemoData(options?: {
       const ts = nowIso();
       const queueItems: SyncQueueItem[] = [];
 
-      const pushQueue = (table: SyncTable, operation: 'upsert' | 'delete', rec: { id: string }) => {
+      const pushQueue = (table: SyncTable, operation: 'upsert' | 'delete', rec: { id: string; isDemo?: boolean }) => {
+        // Never enqueue demo records (even soft-deletes) for Google Sheets push
+        if (isDemoSyncItem(rec.id, rec)) return;
         queueItems.push({
           id: makeQueueId(),
           table,

@@ -14,7 +14,7 @@ interface SyncSettingsSheetProps {
 }
 
 export function SyncSettingsSheet({ syncConfig, pendingCount }: SyncSettingsSheetProps) {
-  const { syncSheetOpen, setSyncSheetOpen, showToast, setIsSyncing, isSyncing } = useAppStore();
+  const { syncSheetOpen, setSyncSheetOpen, showToast, isSyncing } = useAppStore();
   const [scriptUrl, setScriptUrl] = useState(syncConfig.scriptUrl);
   const [secretToken, setSecretToken] = useState(syncConfig.secretToken);
   const [autoSync, setAutoSync] = useState(syncConfig.autoSync);
@@ -73,9 +73,8 @@ export function SyncSettingsSheet({ syncConfig, pendingCount }: SyncSettingsShee
   };
 
   const handleSyncNow = async () => {
-    setIsSyncing(true);
     const res = await runSyncNow();
-    setIsSyncing(false);
+    if (res.alreadyRunning) return;
     if (res.ok) {
       showToast(`Συγχρονίστηκαν ${res.pushed} αποστολές / ${res.pulled} λήψεις.`);
     } else {

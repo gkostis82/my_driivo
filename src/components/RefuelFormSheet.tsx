@@ -23,7 +23,7 @@ import {
   toLocalDateTimeInput,
 } from '../lib/format';
 import { deleteFuelLog, saveFuelLog } from '../db/operations';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from './SheetModal';
 
@@ -42,8 +42,7 @@ export function RefuelFormSheet({
   catalogs,
   autoSyncEnabled,
 }: RefuelFormSheetProps) {
-  const { refuelSheetOpen, editingFuelLog, closeRefuelSheet, showToast, setIsSyncing } =
-    useAppStore();
+  const { refuelSheetOpen, editingFuelLog, closeRefuelSheet, showToast } = useAppStore();
 
   const fuelTypes = useMemo(() => {
     const active = catalogs
@@ -221,8 +220,7 @@ export function RefuelFormSheet({
       closeRefuelSheet();
 
       if (autoSyncEnabled && navigator.onLine) {
-        setIsSyncing(true);
-        runSyncNow().finally(() => setIsSyncing(false));
+        triggerBackgroundSync();
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Σφάλμα αποθήκευσης.');
@@ -238,8 +236,7 @@ export function RefuelFormSheet({
     showToast('Ο ανεφοδιασμός διαγράφηκε.', 'info');
     closeRefuelSheet();
     if (autoSyncEnabled && navigator.onLine) {
-      setIsSyncing(true);
-      runSyncNow().finally(() => setIsSyncing(false));
+      triggerBackgroundSync();
     }
   };
 

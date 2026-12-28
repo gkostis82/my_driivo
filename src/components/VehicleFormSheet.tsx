@@ -12,7 +12,7 @@ import {
 import type { CatalogItem, Vehicle } from '../types/models';
 import { saveVehicle } from '../db/operations';
 import { parseLocaleDecimal } from '../lib/format';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from './SheetModal';
 
@@ -34,7 +34,7 @@ export function VehicleFormSheet({
   onSaved,
 }: VehicleFormSheetProps) {
   const baseId = useId();
-  const { setActiveVehicleId, showToast, setIsSyncing } = useAppStore();
+  const { setActiveVehicleId, showToast } = useAppStore();
 
   const fuelTypes = useMemo(() => {
     const active = catalogs
@@ -185,8 +185,7 @@ export function VehicleFormSheet({
       onClose();
 
       if (autoSyncEnabled && navigator.onLine) {
-        setIsSyncing(true);
-        runSyncNow().finally(() => setIsSyncing(false));
+        triggerBackgroundSync();
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Σφάλμα αποθήκευσης οχήματος.');

@@ -27,7 +27,7 @@ import {
   toLocalDateTimeInput,
 } from '../lib/format';
 import { deleteGenericEntry, saveGenericEntry } from '../db/operations';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from './SheetModal';
 
@@ -72,8 +72,7 @@ export function EntryFormSheet({
   catalogs,
   autoSyncEnabled,
 }: EntryFormSheetProps) {
-  const { entrySheetType, editingEntry, closeEntrySheet, showToast, setIsSyncing } =
-    useAppStore();
+  const { entrySheetType, editingEntry, closeEntrySheet, showToast } = useAppStore();
   const baseId = useId();
   const open = entrySheetType !== null;
   const activeType: ActiveEntryFormType = entrySheetType ?? 'expense';
@@ -398,8 +397,7 @@ export function EntryFormSheet({
       closeEntrySheet();
 
       if (autoSyncEnabled && navigator.onLine) {
-        setIsSyncing(true);
-        runSyncNow().finally(() => setIsSyncing(false));
+        triggerBackgroundSync();
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Σφάλμα αποθήκευσης.');
@@ -415,8 +413,7 @@ export function EntryFormSheet({
     showToast(`Η καταχώρηση (${meta.label}) διαγράφηκε.`, 'info');
     closeEntrySheet();
     if (autoSyncEnabled && navigator.onLine) {
-      setIsSyncing(true);
-      runSyncNow().finally(() => setIsSyncing(false));
+      triggerBackgroundSync();
     }
   };
 

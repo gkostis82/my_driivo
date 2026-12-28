@@ -40,7 +40,7 @@ import {
   formatKm,
   formatNumber,
 } from '../lib/format';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from '../components/SheetModal';
 import { VehicleFormSheet } from '../components/VehicleFormSheet';
@@ -76,7 +76,7 @@ export function VehiclesPage({
 }: VehiclesPageProps) {
   const navigate = useNavigate();
   const baseId = useId();
-  const { setActiveVehicleId, showToast, setIsSyncing } = useAppStore();
+  const { setActiveVehicleId, showToast } = useAppStore();
 
   const [tab, setTab] = useState<VehiclesTab>('list');
   const [fleetPreset, setFleetPreset] = useState<DateRangePreset>('all');
@@ -129,8 +129,7 @@ export function VehiclesPage({
 
   const triggerSyncIfEnabled = () => {
     if (autoSyncEnabled && navigator.onLine) {
-      setIsSyncing(true);
-      runSyncNow().finally(() => setIsSyncing(false));
+      triggerBackgroundSync();
     }
   };
 

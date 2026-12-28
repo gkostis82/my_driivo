@@ -29,7 +29,7 @@ import {
   softDeleteCatalogItem,
   toggleCatalogItemActive,
 } from '../db/operations';
-import { runSyncNow } from '../sync/syncEngine';
+import { triggerBackgroundSync } from '../sync/syncEngine';
 import { useAppStore } from '../store/useAppStore';
 import { SheetModal } from '../components/SheetModal';
 
@@ -51,7 +51,7 @@ export function CatalogsPage({
   const navigate = useNavigate();
   const baseId = useId();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const { showToast, setIsSyncing } = useAppStore();
+  const { showToast } = useAppStore();
 
   const [activeKind, setActiveKind] = useState<CatalogKind>('fuel_type');
 
@@ -89,8 +89,7 @@ export function CatalogsPage({
 
   const triggerSyncIfEnabled = () => {
     if (autoSyncEnabled && navigator.onLine) {
-      setIsSyncing(true);
-      runSyncNow().finally(() => setIsSyncing(false));
+      triggerBackgroundSync();
     }
   };
 
